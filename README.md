@@ -93,6 +93,12 @@ server/
 └── compact-endpoint.patch.md    # 服务端 compact 接口参考实现
 ```
 
+## 已踩的坑（SPM + MenuBarExtra）
+
+- **Timer 会停摆**：SPM executable 形态跑 `MenuBarExtra` 时，`Timer.publish().autoconnect().sink`（Combine）和 `Timer + RunLoop.main`（Foundation）都在第一跳后停止分发。轮询一律用**递归链式调度**：请求回调尾部 `DispatchQueue.main.asyncAfter` 调度下一轮，不依赖 RunLoop 持续运转（对照实验：同上下文单次 URLSession 请求正常）。
+- **Codable 严格解码静默失败**：接口多一个/少一个字段 decode 就抛错，UI 表现是"全部离线"且无报错。调试期务必在 catch 里 print，生产期对非关键字段用 `decodeIfPresent`。
+- **stdout 重定向到文件时 Swift print 全缓冲**：诊断日志看文件可能滞后，网络层验证用服务端访问日志更可靠。
+
 ## Roadmap
 
 - [ ] 思考中文本节选（服务端可配脱敏长度）

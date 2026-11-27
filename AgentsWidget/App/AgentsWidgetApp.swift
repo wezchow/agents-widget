@@ -2,7 +2,6 @@
 // 数据源: 本地 Virtual Office server 的 /api/state (只读消费,零新数据面)
 // 形态: MenuBarExtra — 四态总览 + 18 席位明细 + 点击跳浏览器完整版
 import SwiftUI
-import Combine
 
 // MARK: - Model
 
@@ -35,34 +34,44 @@ final class SeatPoller: ObservableObject {
     @Published var lastError: String?
     @Published var connected = false
 
-    private var timer: AnyCancellable?
+    private var stopped = false
+    private var pending: URLSessionDataTask?
     private(set) var endpoint: URL
 
-    init(endpoint: URL) { self.endpoint = endpoint }
-
-    func start(interval: TimeInterval = 2) {
-        stop()
-        poll() // 立即一次
-        timer = Timer.publish(every: interval, on: .main, in: .common)
-            .autoconnect().sink { [weak self] _ in self?.poll() }
+    init(endpoint: URL) {
+        self.endpoint = endpoint
+        poll()  // init 即拉一次——不依赖外部 start 调用时机
     }
 
-    func stop() { timer?.cancel(); timer = nil }
+    /// 递归链式轮询: 每次请求完成/失败后 dispatch async 延时再发下一个。
+    /// 不依赖 Timer/RunLoop.main 的持续运转——SPM 无窗口 AppKit 进程里
+    /// Timer(Combine 和 Foundation 两种)都会在首跳后停摆(实测),
+    /// 而 URLSession 回调链持续可用(mbtest 对照 + 本方案实测)。
+    func start(interval: TimeInterval = 2) {
+        stopped = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + interval) { [weak self] in
+            self?.poll()
+        }
+    }
+
+    func stop() { stopped = true; pending?.cancel(); pending = nil }
 
     func poll() {
         var req = URLRequest(url: endpoint)
         req.timeoutInterval = 3
-        URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
+        let task = URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
             DispatchQueue.main.async {
                 guard let self else { return }
                 if let err {
                     self.connected = false
                     self.lastError = err.localizedDescription
+                    self.scheduleNext()
                     return
                 }
                 guard (resp as? HTTPURLResponse)?.statusCode == 200, let data else {
                     self.connected = false
                     self.lastError = "HTTP \((resp as? HTTPURLResponse)?.statusCode ?? -1)"
+                    self.scheduleNext()
                     return
                 }
                 do {
@@ -74,8 +83,18 @@ final class SeatPoller: ObservableObject {
                     self.connected = false
                     self.lastError = "decode: \(error.localizedDescription)"
                 }
+                self.scheduleNext()
             }
-        }.resume()
+        }
+        pending = task
+        task.resume()
+    }
+
+    private func scheduleNext() {
+        guard !stopped else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            self?.poll()
+        }
     }
 
     var overall: OverallState {
@@ -229,6 +248,8 @@ struct AgentsWidgetApp: App {
         let url = URL(string: endpointStr) ?? URL(string: "http://127.0.0.1:8787/api/state")!
         _poller = StateObject(wrappedValue: SeatPoller(endpoint: url))
         officeURL = URL(string: defaults.string(forKey: "officeURL") ?? "http://127.0.0.1:8787")!
+        // SPM executable 无 NSApplication 生命周期钩子可用——立即启动轮询
+        _poller.wrappedValue.start()  // init 已 poll;start 只挂 timer
     }
 
     var body: some Scene {
