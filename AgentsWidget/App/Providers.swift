@@ -1,27 +1,28 @@
-// Providers.swift — 多 agent 数据源适配层 (v0.3)
-// 统一模型 AgentSnapshot; 内置 providers:
-//   VirtualOfficeProvider  — HTTP compact 接口(原 v0.2 数据面)
-//   ClaudeCodeProvider     — ~/.claude/sessions/*.json (pid 存活 = online, status=busy = thinking)
-//   CodexProvider          — ~/.codex/sessions/**/rollout-*.jsonl (文件 mtime < N 分钟 = 活动)
-//   HermesProvider         — ~/.hermes/profiles/*/state.db (session_turn_leases 有效租约 = thinking)
-// 自定义源: 实现 Provider 协议即可(编译型); 运行时可选源走 VirtualOffice 兼容契约(HTTP)。
+// Providers.swift — multi-agent data source adapters
+// Unified model AgentSnapshot; built-in providers:
+//   VirtualOfficeProvider  — HTTP compact endpoint (the original data plane)
+//   ClaudeCodeProvider     — ~/.claude/sessions/*.json (pid alive = online, status=busy = thinking)
+//   CodexProvider          — ~/.codex/sessions/**/rollout-*.jsonl (file mtime < N minutes = active)
+//   HermesProvider         — ~/.hermes/profiles/*/state.db (live session_turn_leases = thinking)
+// Custom sources: implement the Provider protocol (compile-time); runtime-pluggable
+// sources can use the Virtual Office-compatible contract over HTTP.
 
 import Foundation
 import SQLite3
 
-// MARK: - 统一模型
+// MARK: - Unified model
 
 struct AgentSnapshot: Identifiable, Equatable {
     var id: String { "\(source):\(name)" }
     let source: String      // claude-code / codex / hermes / virtual-office ...
-    let name: String        // 显示名(项目名/席位名/profile 名)
-    let team: String        // 分组
+    let name: String        // display name (project / seat / profile name)
+    let team: String        // grouping
     let color: String
     let online: Bool
     let thinking: Bool
     let unreadDM: Int
-    let detail: String      // 一行补充信息(cwd / session id 尾部等)
-    /// 点击动作: URL(用浏览器开) 或 shell 命令(用 Terminal 跑);nil = 无动作
+    let detail: String      // one-line extra info (cwd / session id tail / activity)
+    /// Click action: URL (opens in browser) or shell command (runs in Terminal); nil = none
     let actionURL: URL?
     let actionCommand: String?
 
@@ -31,19 +32,20 @@ struct AgentSnapshot: Identifiable, Equatable {
     }
 }
 
-// MARK: - Provider 协议
+// MARK: - Provider protocol
 
-/// 一个数据源: 快照一次,返回该源的全部 agent 状态。
-/// 实现要求: 只读;快照内部失败返回空数组并给 error(不中断其他源)。
+/// One data source: take a snapshot, return all agent states for this source.
+/// Implementation requirements: read-only; on internal failure return an empty
+/// array plus an error (never break the other sources).
 protocol Provider {
     var name: String { get }
     func snapshot() -> (agents: [AgentSnapshot], error: String?)
 }
 
-// MARK: - Claude Code (本地文件)
+// MARK: - Claude Code (local files)
 
-/// ~/.claude/sessions/<pid>.json — 每个文件一个活跃进程:
-/// pid 存活 = online;status == "busy" = thinking;cwd 尾段做显示名。
+/// ~/.claude/sessions/<pid>.json — one file per live process:
+/// pid alive = online; status == "busy" = thinking; cwd tail as display name.
 final class ClaudeCodeProvider: Provider {
     let name = "claude-code"
     private let dir: String
@@ -52,7 +54,7 @@ final class ClaudeCodeProvider: Provider {
         self.dir = dir ?? NSHomeDirectory() + "/.claude/sessions"
     }
 
-    /// kill 0 + sysctl 进程起始时间比对(秒级,足够防复用)
+    /// kill 0 + sysctl start-time comparison (second resolution, enough to catch reuse)
     static func pidAlive(_ pid: pid_t, startedAtMs: Int64) -> Bool {
         guard kill(pid, 0) == 0 || errno != ESRCH else { return false }
         guard startedAtMs > 0 else { return true }
@@ -62,14 +64,14 @@ final class ClaudeCodeProvider: Provider {
         guard result == size else { return false }
         let procStartSec = Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1e6
         let fileStartSec = Double(startedAtMs) / 1000.0
-        // 进程实际启动时间与记录起始差 < 5s 视为同一进程
+        // Treat as the same process when actual start time is within 5s of the recorded one
         return abs(procStartSec - fileStartSec) < 5
     }
 
     func snapshot() -> (agents: [AgentSnapshot], error: String?) {
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(atPath: dir) else {
-            return (agents: [], error: "no \(dir) — Claude Code 未安装或无活跃会话")
+            return (agents: [], error: "no \(dir) — Claude Code not installed or no live session")
         }
         var out: [AgentSnapshot] = []
         for f in files where f.hasSuffix(".json") {
@@ -80,8 +82,8 @@ final class ClaudeCodeProvider: Provider {
                   let cwd = j["cwd"] as? String else { continue }
             let startedMs = (j["startedAt"] as? NSNumber)?.int64Value ?? 0
             let started = startedMs
-            // pid 存活检测 + 复用防护: kill 0 只证明 pid 存在;
-            // 配合 sysctl 的 start time 与文件记录的 startedAt 比对,防 pid 复用误报
+            // Liveness + pid-reuse guard: kill 0 only proves the pid exists;
+            // cross-check the sysctl start time against the file's startedAt
             let alive = Self.pidAlive(pid_t(pid), startedAtMs: startedMs)
             let status = j["status"] as? String ?? "idle"
             let proj = URL(fileURLWithPath: cwd).lastPathComponent
@@ -90,7 +92,7 @@ final class ClaudeCodeProvider: Provider {
                 source: name, name: proj, team: "claude-code", color: "#d97706",
                 online: alive, thinking: alive && status == "busy",
                 unreadDM: 0,
-                detail: status == "busy" ? "处理中 · \(ageMin)m" : (alive ? "idle · \(ageMin)m" : "进程已退出"),
+                detail: status == "busy" ? "busy · \(ageMin)m" : (alive ? "idle · \(ageMin)m" : "process exited"),
                 actionURL: nil,
                 actionCommand: "cd \(shellEscape(cwd)) && claude --resume \(j["sessionId"] as? String ?? "")"))
         }
@@ -99,14 +101,15 @@ final class ClaudeCodeProvider: Provider {
     }
 }
 
-// MARK: - Codex (本地 rollout 文件)
+// MARK: - Codex (local rollout files)
 
-/// ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl — 文件近期有更新 = 有活动进程。
-/// Codex 无 per-session status 文件,mtime 热度即 "thinking" 的近似(诚实标注)。
+/// ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl — recent file updates = active process.
+/// Codex has no per-session status file; mtime heat is an approximation for
+/// "thinking" (documented as such, deliberately).
 final class CodexProvider: Provider {
     let name = "codex"
     private let root: String
-    private let hotWindow: TimeInterval   // mtime 距今 < hotWindow = thinking
+    private let hotWindow: TimeInterval   // mtime within hotWindow = thinking
 
     init(root: String? = nil, hotWindow: TimeInterval = 120) {
         self.root = root ?? NSHomeDirectory() + "/.codex/sessions"
@@ -116,9 +119,9 @@ final class CodexProvider: Provider {
     func snapshot() -> (agents: [AgentSnapshot], error: String?) {
         let fm = FileManager.default
         guard fm.fileExists(atPath: root) else {
-            return (agents: [], error: "no \(root) — Codex CLI 未安装")
+            return (agents: [], error: "no \(root) — Codex CLI not installed")
         }
-        // 只扫最近 3 天的目录(YYYY/MM/DD),全扫太慢
+        // Only scan the last 3 days of directories (YYYY/MM/DD) — a full scan is too slow
         var out: [AgentSnapshot] = []
         let cal = Calendar.current
         for dayOffset in 0..<3 {
@@ -136,10 +139,10 @@ final class CodexProvider: Provider {
                     .replacingOccurrences(of: ".jsonl", with: "")
                 out.append(AgentSnapshot(
                     source: name, name: String(sid.suffix(8)), team: "codex", color: "#10a37f",
-                    online: age < 3600 * 6,       // 6h 内碰过 = 会话存在
-                    thinking: age < hotWindow,    // 2 分钟内还在写 = 正在跑
+                    online: age < 3600 * 6,       // touched within 6h = session exists
+                    thinking: age < hotWindow,    // still writing within 2min = running
                     unreadDM: 0,
-                    detail: "\(sid.prefix(12))… · \(Int(age))s 前活动",
+                    detail: "\(sid.prefix(12))… · active \(Int(age))s ago",
                     actionURL: nil, actionCommand: nil))
             }
         }
@@ -148,14 +151,14 @@ final class CodexProvider: Provider {
     }
 }
 
-// MARK: - Hermes (state.db 只读)
+// MARK: - Hermes (state.db, read-only)
 
-/// ~/.hermes/profiles/<name>/state.db — session_turn_leases 有未过期租约 = thinking;
-/// sessions 表有 ended_at IS NULL 的会话 + ps 无该 profile 进程 = online(发呆)。
+/// ~/.hermes/profiles/<name>/state.db — live session_turn_leases = thinking;
+/// recent activity (sessions.last_activity_at) or a held lease = online.
 final class HermesProvider: Provider {
     let name = "hermes"
     private let profilesRoot: String
-    private let profileNames: [String]?   // nil = 全部
+    private let profileNames: [String]?   // nil = all
 
     init(profilesRoot: String? = nil, profileNames: [String]? = nil) {
         self.profilesRoot = profilesRoot ?? NSHomeDirectory() + "/.hermes/profiles"
@@ -165,15 +168,16 @@ final class HermesProvider: Provider {
     func snapshot() -> (agents: [AgentSnapshot], error: String?) {
         let fm = FileManager.default
         guard let dirs = try? fm.contentsOfDirectory(atPath: profilesRoot) else {
-            return (agents: [], error: "no \(profilesRoot) — Hermes 未安装")
+            return (agents: [], error: "no \(profilesRoot) — Hermes not installed")
         }
         var out: [AgentSnapshot] = []
         let now = Date().timeIntervalSince1970
         for d in dirs.sorted() {
             if let allow = profileNames, !allow.contains(d) { continue }
             let db = profilesRoot + "/" + d + "/state.db"
-            // 性能: state.db 5 分钟内没被写过就跳过(会话写入会更新它)。
-            // 37 个 profile 全开 SQLite 每轮 17% CPU 峰值,过滤后可忽略。
+            // Performance: skip state.db files untouched for 5 minutes (any session
+            // write updates the file). Opening all 37 profile DBs every round cost
+            // 17% CPU peaks; with the filter the cost is negligible.
             if let attrs = try? fm.attributesOfItem(atPath: db),
                let mtime = attrs[.modificationDate] as? Date,
                Date().timeIntervalSince(mtime) > 300 { continue }
@@ -182,8 +186,9 @@ final class HermesProvider: Provider {
             defer { sqlite3_close(dbp) }
             var stmt: OpaquePointer?
 
-            // 活跃会话聚合: 最近活动的会话给 title/时间(僵尸治理——纯 open session 不算在线)
-            // online = 有未过期租约 或 最近 30 分钟内有活动
+            // Active session aggregate: latest session provides title/time.
+            // Zombie governance — a merely open session does NOT count as online.
+            // online = holds an unexpired lease OR activity within the last 30 minutes
             var active = 0
             var leaseCount = 0
             var lastTitle: String?
@@ -204,7 +209,8 @@ final class HermesProvider: Provider {
                 if sqlite3_step(stmt) == SQLITE_ROW { leaseCount = Int(sqlite3_column_int64(stmt, 0)) }
             }
             sqlite3_finalize(stmt)
-            // 最近活动会话的 title + activity description(直接回答"在干嘛")
+            // Latest active session's title + activity description (the literal
+            // answer to "what is this agent doing")
             var lastDesc = ""
             var lastCwd = ""
             if sqlite3_prepare_v2(dbp, """
@@ -224,13 +230,14 @@ final class HermesProvider: Provider {
 
             let online = leaseCount > 0 || (lastActivity > 0 && now - lastActivity < 1800)
             let ageMin = lastActivity > 0 ? Int((now - lastActivity) / 60) : -1
-            // detail: title · activity描述(思考中优先展示在干嘛) · 年龄
+            // detail: activity description (preferred) or title, then age
             var detail = ""
             if !lastDesc.isEmpty { detail += "\(lastDesc) · " }
             else if let t = lastTitle, !t.isEmpty { detail += "\(t.prefix(24)) · " }
-            if ageMin >= 0 { detail += ageMin < 1 ? "刚刚" : "\(ageMin)m 前" }
-            if leaseCount == 0 && detail.isEmpty { detail = "\(active) 会话" }
-            // 点击: 跳到该会话的工作目录(resume 需要交互式终端,先给最稳的定位)
+            if ageMin >= 0 { detail += ageMin < 1 ? "just now" : "\(ageMin)m ago" }
+            if leaseCount == 0 && detail.isEmpty { detail = "\(active) sessions" }
+            // Click: jump to the session's working directory (resume needs an
+            // interactive terminal; a stable location jump is the safer default)
             let cmd = lastCwd.isEmpty ? nil : "cd \(shellEscape(lastCwd))"
             out.append(AgentSnapshot(
                 source: name, name: d, team: "hermes", color: "#3b82f6",
@@ -243,7 +250,7 @@ final class HermesProvider: Provider {
     }
 }
 
-// MARK: - Virtual Office (HTTP compact,原 v0.2 数据面)
+// MARK: - Virtual Office (HTTP compact — the original data plane)
 
 final class VirtualOfficeProvider: Provider {
     let name = "virtual-office"
@@ -253,7 +260,8 @@ final class VirtualOfficeProvider: Provider {
 
     init(endpoint: URL) { self.endpoint = endpoint }
 
-    /// HTTP 是异步的,协议是同步快照——这里返回上次缓存;轮询循环里先调 fetch 再 snapshot。
+    /// HTTP is asynchronous but the protocol is a synchronous snapshot — return
+    /// the last cache here; the polling loop calls fetch first, then snapshot.
     func snapshot() -> (agents: [AgentSnapshot], error: String?) {
         let agents = lastSeats.map { s in
             AgentSnapshot(source: name, name: s.name, team: s.team, color: s.color,

@@ -1,17 +1,17 @@
-# Server 端 compact 接口参考实现
+# Server-side compact endpoint — reference implementation
 
-widget 消费 `GET /api/state?compact=1`。如果你的 agent 监控服务已有全量状态接口，加一个 compact 分支即可（Python/任意语言同理）。
+The widget consumes `GET /api/state?compact=1`. If your agent monitoring service already exposes a full-state endpoint, adding a compact branch is all it takes (Python or any language).
 
-参考实现（Python `BaseHTTPRequestHandler`，从全量快照投影）：
+Reference implementation (Python `BaseHTTPRequestHandler`, projected from a full snapshot):
 
 ```python
 if self.path.startswith("/api/state") and "compact=1" in self.path:
-    base = <你的全量快照>   # {"seats": [...], "speeches": [...], "now": ...}
+    base = <your full snapshot>   # {"seats": [...], "speeches": [...], "now": ...}
     seats_c = []
     for s in base.get("seats", []):
         seats_c.append({k: s.get(k) for k in
             ("name", "team", "color", "online", "thinking")})
-    # 未读消息 = speeches 按席位聚合计数(只计数,不带文本)
+    # unread messages = speeches aggregated per seat (counts only, never text)
     name_of = {profile: cfg["name"] for profile, cfg in PROFILE_CONFIG.items()}
     for sc in seats_c:
         sc["unreadDM"] = 0
@@ -28,8 +28,8 @@ if self.path.startswith("/api/state") and "compact=1" in self.path:
     return
 ```
 
-要点：
+Key points:
 
-1. **只投影状态字段，绝不透传消息文本**——消息内容（含 issue 号、会话 id、内部代号）只应存在于服务端内存/日志，compact 面天然无泄露面
-2. 单响应应 < 2KB（18 席位实测 2021 bytes）
-3. 轮询频率建议 2s，服务端可加 1.5s 快照缓存
+1. **Project status fields only — never pass message text through.** Message content (issue numbers, session ids, internal codenames) should live only in server memory/logs; the compact surface has no leak surface by construction
+2. A single response should stay under 2KB (measured: 2021 bytes for 18 seats)
+3. Recommended polling interval is 2s; the server may add a 1.5s snapshot cache

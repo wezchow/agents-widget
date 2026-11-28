@@ -1,9 +1,9 @@
 #!/bin/bash
-# 打包 AgentsWidget.app — release 构建 + 最小 bundle + ad-hoc 签名
+# Package AgentsWidget.app — release build + minimal bundle + ad-hoc signing
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION=0.5.0
+VERSION=0.7.0
 swift build -c release
 
 APP=build/AgentsWidget.app
@@ -30,7 +30,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>$VERSION</string>
     <key>CFBundleVersion</key>
-    <string>5</string>
+    <string>7</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSHighResolutionCapable</key>
@@ -41,4 +41,4 @@ EOF
 
 codesign --force --sign - "$APP" >/dev/null 2>&1
 echo "✓ Built: $APP"
-echo "  安装: cp -R $APP ~/Applications/ && open ~/Applications/AgentsWidget.app"
+echo "  Install: cp -R $APP ~/Applications/ && open ~/Applications/AgentsWidget.app"
