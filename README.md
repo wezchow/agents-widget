@@ -7,9 +7,10 @@ macOS 菜单栏 App：一眼看清本地 AI Agent 组织的实时状态——谁
 ## 功能
 
 - **菜单栏四态图标**：💤 全员离线 / 🟢 在线发呆 / 💭 有人思考中（脉动动画）/ 📨 有未读消息（角标计数）
-- **点击展开席位面板**：按团队分组的全部席位状态，每席位显示 颜色 · 名字 · 状态 · 未读计数
-- **思考中动画**：三点跳动指示
-- **一键打开完整版**：跳转浏览器端 3D/2.5D 场景
+- **状态变迁通知**（v0.2）：agent 状态变化推送 macOS 通知——新消息（默认开）/ 开始思考 / 思考结束 / 上下线（后三者默认关，面板内可开）
+- **面板内设置**（v0.2）：数据源 URL、通知开关全部在面板里改，不用再敲 `defaults write`
+- **点击展开席位面板**：按团队分组的全部席位状态，每席位显示 颜色 · 名字 · 状态 · 未读计数；点击席位跳转完整版
+- **开机自启**（v0.2）：打包为 .app 后面板内一键 SMAppService 注册
 - **断线提示**：数据源不可达时头部显示 ⚠️ 错误
 - 零第三方依赖，纯 Swift + SwiftUI（macOS 14+）
 
@@ -19,33 +20,38 @@ macOS 菜单栏 App：一眼看清本地 AI Agent 组织的实时状态——谁
 
 ## 安装
 
-### 从源码构建（当前推荐）
+### 打包为 .app（推荐——通知和开机自启都需要 bundle）
 
 ```bash
 git clone https://github.com/wezchow/agents-widget.git
 cd agents-widget
+./scripts/build-app.sh        # 产出 build/AgentsWidget.app (ad-hoc 签名)
+cp -R build/AgentsWidget.app ~/Applications/
+open ~/Applications/AgentsWidget.app
+```
+
+首次启动会请求通知权限。要求：macOS 14+，Xcode Command Line Tools（`xcode-select --install`）。
+
+### 直接从源码跑（无通知/自启，适合开发）
+
+```bash
 swift build -c release
 .build/release/AgentsWidget
 ```
 
-要求：macOS 14+，Xcode Command Line Tools（`xcode-select --install`）。
-
-### Xcode 工程
-
-本仓库当前以 Swift Package 形态发布（`swift build` 直接可用）。Xcode 工程文件按需在 Releases 提供。
-
 ## 配置
 
-数据源与跳转地址通过 `defaults` 配置（首次启动即用默认值）：
+面板内「设置」区可直接修改（v0.2 起），或用 defaults：
 
 ```bash
-# 数据源(席位状态 JSON 接口)
-defaults write <bundle-id> endpoint "http://127.0.0.1:8787/api/state?compact=1"
-# "打开完整版"按钮的跳转地址
-defaults write <bundle-id> officeURL "http://127.0.0.1:8787"
+defaults write com.wezchow.agents-widget endpoint "http://127.0.0.1:8787/api/state?compact=1"
+defaults write com.wezchow.agents-widget officeURL "http://127.0.0.1:8787"
+# 通知开关
+defaults write com.wezchow.agents-widget notifyDM -bool true          # 新消息(默认开)
+defaults write com.wezchow.agents-widget notifyThinkingStart -bool false  # 开始思考(默认关)
+defaults write com.wezchow.agents-widget notifyThinkingEnd -bool false    # 思考结束(默认关)
+defaults write com.wezchow.agents-widget notifyPresence -bool false       # 上下线(默认关)
 ```
-
-SPM 直接运行时 bundle id 为可执行名，可用环境级配置；打包成 .app 后按 .app 的 bundle id 写。
 
 ## 数据源契约
 
@@ -101,11 +107,13 @@ server/
 
 ## Roadmap
 
+- [x] ~~状态变化通知~~ (v0.2)
+- [x] ~~面板内设置~~ (v0.2)
+- [x] ~~开机自启 (SMAppService)~~ (v0.2)
+- [x] ~~.app 打包脚本~~ (v0.2)
 - [ ] 思考中文本节选（服务端可配脱敏长度）
 - [ ] 席位点击直达对应会话（Terminal/iTerm2 pane 跳转）
-- [ ] Desktop Widget（WidgetKit）与 Lock Island 形态
-- [ ] 状态变化通知（macOS notification：思考结束/新 DM）
-- [ ] GitHub Releases 预编译 + notarize
+- [ ] GitHub Releases 预编译 + notarize（当前 ad-hoc，首次打开需右键→打开）
 
 ## License
 

@@ -1,7 +1,9 @@
 // AgentsWidget — macOS 菜单栏 App
-// 数据源: 本地 Virtual Office server 的 /api/state (只读消费,零新数据面)
-// 形态: MenuBarExtra — 四态总览 + 18 席位明细 + 点击跳浏览器完整版
+// 数据源: 本地 Virtual Office server 的 /api/state?compact=1 (只读消费)
+// v0.2: 状态变迁通知 + 面板内设置 + .app 打包 + 开机自启(SMAppService)
 import SwiftUI
+import UserNotifications
+import ServiceManagement
 
 // MARK: - Model
 
@@ -20,11 +22,65 @@ struct StateResponse: Codable {
     let ts: Double
 }
 
+enum SeatTransition {
+    case newDM(SeatSnapshot, Int)
+    case thinkingStart(SeatSnapshot)
+    case thinkingEnd(SeatSnapshot)
+    case cameOnline(SeatSnapshot)
+    case wentOffline(SeatSnapshot)
+}
+
 enum OverallState {
     case allOffline    // 💤 全员离线
     case idle          // 🟢 在线但无人思考
     case thinking      // 💭 至少一席思考中
     case hasUnread     // 📨 有未读 DM(最高优先级)
+}
+
+// MARK: - Settings store
+
+enum SettingsStore {
+    static let defaultEndpoint = "http://127.0.0.1:8787/api/state?compact=1"
+    static let defaultOffice   = "http://127.0.0.1:8787"
+
+    static var endpoint: URL {
+        URL(string: UserDefaults.standard.string(forKey: "endpoint") ?? defaultEndpoint)
+            ?? URL(string: defaultEndpoint)!
+    }
+    static var officeURL: URL {
+        URL(string: UserDefaults.standard.string(forKey: "officeURL") ?? defaultOffice)
+            ?? URL(string: defaultOffice)!
+    }
+    /// 是否以 .app bundle 形态运行(SPM 裸进程无 bundle id,通知/自启动不可用)
+    static var isBundled: Bool { Bundle.main.bundleIdentifier != nil }
+}
+
+// MARK: - Notifier
+
+final class Notifier {
+    static let shared = Notifier()
+    private let center = UNUserNotificationCenter.current()
+    private var authorized = false
+
+    func bootstrap() {
+        guard SettingsStore.isBundled else {
+            print("[notify] 未打包为 .app,通知不可用(用 scripts/build-app.sh 打包)")
+            return
+        }
+        center.requestAuthorization(options: [.alert, .sound]) { [weak self] granted, error in
+            self?.authorized = granted
+            if let error { print("[notify] auth error: \(error.localizedDescription)") }
+        }
+    }
+
+    func post(title: String, body: String) {
+        guard authorized else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    }
 }
 
 // MARK: - Poller
@@ -34,19 +90,29 @@ final class SeatPoller: ObservableObject {
     @Published var lastError: String?
     @Published var connected = false
 
+    /// 状态变迁回调(主线程)——App 侧按用户设置过滤后发通知
+    var onTransitions: (([SeatTransition]) -> Void)?
+
     private var stopped = false
     private var pending: URLSessionDataTask?
     private(set) var endpoint: URL
+    private var prevByName: [String: SeatSnapshot] = [:]
+    private var firstPoll = true
 
     init(endpoint: URL) {
         self.endpoint = endpoint
         poll()  // init 即拉一次——不依赖外部 start 调用时机
     }
 
-    /// 递归链式轮询: 每次请求完成/失败后 dispatch async 延时再发下一个。
-    /// 不依赖 Timer/RunLoop.main 的持续运转——SPM 无窗口 AppKit 进程里
-    /// Timer(Combine 和 Foundation 两种)都会在首跳后停摆(实测),
-    /// 而 URLSession 回调链持续可用(mbtest 对照 + 本方案实测)。
+    func setEndpoint(_ url: URL) {
+        endpoint = url
+        firstPoll = true
+        prevByName = [:]
+        poll()
+    }
+
+    /// 递归链式轮询: 完成回调里 asyncAfter 调度下一轮。
+    /// 不用 Timer——SPM MenuBarExtra 进程里 Timer(Combine/Foundation)首跳后停摆(实测)。
     func start(interval: TimeInterval = 2) {
         stopped = false
         DispatchQueue.main.asyncAfter(deadline: .now() + interval) { [weak self] in
@@ -76,9 +142,11 @@ final class SeatPoller: ObservableObject {
                 }
                 do {
                     let decoded = try JSONDecoder().decode(StateResponse.self, from: data)
+                    let events = self.detectTransitions(decoded.seats)
                     self.seats = decoded.seats
                     self.connected = true
                     self.lastError = nil
+                    if !events.isEmpty { self.onTransitions?(events) }
                 } catch {
                     self.connected = false
                     self.lastError = "decode: \(error.localizedDescription)"
@@ -97,6 +165,24 @@ final class SeatPoller: ObservableObject {
         }
     }
 
+    private func detectTransitions(_ newSeats: [SeatSnapshot]) -> [SeatTransition] {
+        var events: [SeatTransition] = []
+        let newByName = Dictionary(uniqueKeysWithValues: newSeats.map { ($0.name, $0) })
+        if !firstPoll {
+            for s in newSeats {
+                guard let p = prevByName[s.name] else { continue }
+                if s.unreadDM > p.unreadDM { events.append(.newDM(s, s.unreadDM - p.unreadDM)) }
+                if s.thinking && !p.thinking { events.append(.thinkingStart(s)) }
+                if !s.thinking && p.thinking { events.append(.thinkingEnd(s)) }
+                if s.online && !p.online { events.append(.cameOnline(s)) }
+                if !s.online && p.online { events.append(.wentOffline(s)) }
+            }
+        }
+        firstPoll = false
+        prevByName = newByName
+        return events
+    }
+
     var overall: OverallState {
         if seats.contains(where: { $0.unreadDM > 0 }) { return .hasUnread }
         if seats.contains(where: { $0.thinking }) { return .thinking }
@@ -109,13 +195,13 @@ final class SeatPoller: ObservableObject {
 
 struct SeatRow: View {
     let seat: SeatSnapshot
+    var onOpen: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
             Circle().fill(Color(hex: seat.color) ?? .accentColor)
                 .frame(width: 8, height: 8)
             Text(seat.name).font(.system(size: 12, weight: .medium)).frame(width: 110, alignment: .leading)
-            // 状态
             if seat.unreadDM > 0 {
                 Text("📨 \(seat.unreadDM)").font(.system(size: 11, weight: .bold)).foregroundStyle(.orange)
             } else if seat.thinking {
@@ -129,6 +215,8 @@ struct SeatRow: View {
             Spacer(minLength: 4)
         }
         .padding(.vertical, 1)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onOpen)
     }
 }
 
@@ -161,63 +249,145 @@ struct StatusBarIcon: View {
                 .animation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true), value: pulse)
                 .onAppear { pulse = true }
         case .hasUnread:
-            ZStack {
-                Text("📨").font(.system(size: 13))
-            }.overlay(alignment: .topTrailing) {
-                if unread > 0 {
-                    Text("\(unread)").font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(.white).padding(2).background(Circle().fill(.red))
-                        .offset(x: 8, y: -4)
+            Text("📨").font(.system(size: 13))
+                .overlay(alignment: .topTrailing) {
+                    if unread > 0 {
+                        Text("\(unread)").font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.white).padding(2).background(Circle().fill(.red))
+                            .offset(x: 8, y: -4)
+                    }
                 }
-            }
         }
     }
 }
 
 struct PopupView: View {
     @ObservedObject var poller: SeatPoller
-    let officeURL: URL
+    @AppStorage("notifyDM") private var notifyDM = true
+    @AppStorage("notifyThinkingStart") private var notifyThinkingStart = false
+    @AppStorage("notifyThinkingEnd") private var notifyThinkingEnd = false
+    @AppStorage("notifyPresence") private var notifyPresence = false
+    @State private var showSettings = false
+    @State private var endpointText: String = UserDefaults.standard.string(forKey: "endpoint")
+        ?? SettingsStore.defaultEndpoint
+    @State private var officeText: String = UserDefaults.standard.string(forKey: "officeURL")
+        ?? SettingsStore.defaultOffice
+    @State private var saveNote = ""
+    @State private var launchOn = SMAppService.mainApp.status == .enabled
 
     var body: some View {
         VStack(spacing: 0) {
-            // 头部: 总览
+            // 头部总览
             HStack {
                 Text(summaryText).font(.system(size: 12, weight: .semibold))
                 Spacer()
                 if !poller.connected {
                     Text("⚠️ \(poller.lastError ?? "离线")").font(.system(size: 10)).foregroundStyle(.red)
+                        .lineLimit(1).truncationMode(.middle)
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
 
             Divider()
 
-            // 席位列表(按 team 分组)
+            // 席位列表(按 team 分组,点击席位打开完整版)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2, pinnedViews: []) {
+                LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(groupedTeams, id: \.0) { team, teamSeats in
                         HStack {
                             Text(team.uppercased()).font(.system(size: 9, weight: .bold))
                                 .foregroundStyle(.secondary).tracking(1)
                             Divider().frame(maxWidth: .infinity)
                         }.padding(.horizontal, 10).padding(.top, 6)
-                        ForEach(teamSeats) { SeatRow(seat: $0) }
+                        ForEach(teamSeats) { seat in
+                            SeatRow(seat: seat) { NSWorkspace.shared.open(SettingsStore.officeURL) }
+                        }
                     }
                 }
             }
-            .frame(height: 420)
+            .frame(height: 320)
 
             Divider()
-            // 底部操作
+
+            // 设置区
+            VStack(alignment: .leading, spacing: 4) {
+                DisclosureGroup("设置", isExpanded: $showSettings) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("数据源 (compact JSON)").font(.system(size: 10)).foregroundStyle(.secondary)
+                            HStack {
+                                TextField("", text: $endpointText).font(.system(size: 10, design: .monospaced))
+                                    .textFieldStyle(.roundedBorder)
+                                Button("保存") { save() }.font(.system(size: 10))
+                            }
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("完整版 URL").font(.system(size: 10)).foregroundStyle(.secondary)
+                            HStack {
+                                TextField("", text: $officeText).font(.system(size: 10, design: .monospaced))
+                                    .textFieldStyle(.roundedBorder)
+                                Button("保存") { save() }.font(.system(size: 10))
+                            }
+                        }
+                        Divider()
+                        Toggle("通知: 新消息", isOn: $notifyDM).font(.system(size: 11))
+                        Toggle("通知: 开始思考", isOn: $notifyThinkingStart).font(.system(size: 11))
+                        Toggle("通知: 思考结束", isOn: $notifyThinkingEnd).font(.system(size: 11))
+                        Toggle("通知: 上下线", isOn: $notifyPresence).font(.system(size: 11))
+                        if SettingsStore.isBundled {
+                            Divider()
+                            Toggle("开机自启", isOn: $launchOn).font(.system(size: 11))
+                                .onChange(of: launchOn) { _, on in setAutoLaunch(on) }
+                        } else {
+                            Text("SPM 裸进程: 通知/自启不可用 — 用 scripts/build-app.sh 打包为 .app").font(.system(size: 9)).foregroundStyle(.secondary)
+                        }
+                        if !saveNote.isEmpty {
+                            Text(saveNote).font(.system(size: 10)).foregroundStyle(saveNote.hasPrefix("已") ? .green : .orange)
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+                .font(.system(size: 11))
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+
+            Divider()
+
             HStack {
-                Button("打开虚拟办公室") { NSWorkspace.shared.open(officeURL) }
+                Button("打开虚拟办公室") { NSWorkspace.shared.open(SettingsStore.officeURL) }
                 Spacer()
-                Text("⌘R 刷新").font(.system(size: 10)).foregroundStyle(.secondary)
+                Button("立即刷新") { poller.poll() }.keyboardShortcut("r")
+                Text("·").foregroundStyle(.secondary)
+                Button("退出") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
             }
             .padding(8)
         }
         .frame(width: 460)
         .buttonStyle(.borderless)
+    }
+
+    private func save() {
+        guard let u = URL(string: endpointText), u.scheme != nil else {
+            saveNote = "endpoint 无效"; return
+        }
+        UserDefaults.standard.set(endpointText, forKey: "endpoint")
+        poller.setEndpoint(u)
+        guard let o = URL(string: officeText), o.scheme != nil else {
+            saveNote = "officeURL 无效"; return
+        }
+        UserDefaults.standard.set(officeText, forKey: "officeURL")
+        saveNote = "已保存 \(Date().formatted(.dateTime.hour().minute().second()))"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { saveNote = "" }
+    }
+
+    private func setAutoLaunch(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+        } catch {
+            saveNote = "自启设置失败: \(error.localizedDescription)"
+            launchOn = SMAppService.mainApp.status == .enabled
+        }
     }
 
     var summaryText: String {
@@ -239,40 +409,54 @@ struct PopupView: View {
 @main
 struct AgentsWidgetApp: App {
     @StateObject private var poller: SeatPoller
-    private let officeURL: URL
 
     init() {
-        let defaults = UserDefaults.standard
-        let endpointStr = defaults.string(forKey: "endpoint")
-            ?? "http://127.0.0.1:8787/api/state?compact=1"
-        let url = URL(string: endpointStr) ?? URL(string: "http://127.0.0.1:8787/api/state")!
-        _poller = StateObject(wrappedValue: SeatPoller(endpoint: url))
-        officeURL = URL(string: defaults.string(forKey: "officeURL") ?? "http://127.0.0.1:8787")!
-        // SPM executable 无 NSApplication 生命周期钩子可用——立即启动轮询
-        _poller.wrappedValue.start()  // init 已 poll;start 只挂 timer
+        let p = SeatPoller(endpoint: SettingsStore.endpoint)
+        _poller = StateObject(wrappedValue: p)
+        // 变迁 → 通知(按用户设置过滤;键未写时用默认值)
+        let d = UserDefaults.standard
+        p.onTransitions = { events in
+            for e in events {
+                switch e {
+                case .newDM(let s, let n):
+                    if d.object(forKey: "notifyDM") as? Bool ?? true {
+                        Notifier.shared.post(title: "📨 \(s.name)", body: "\(n) 条新消息")
+                    }
+                case .thinkingStart(let s):
+                    if d.object(forKey: "notifyThinkingStart") as? Bool ?? false {
+                        Notifier.shared.post(title: "💭 \(s.name)", body: "开始思考")
+                    }
+                case .thinkingEnd(let s):
+                    if d.object(forKey: "notifyThinkingEnd") as? Bool ?? false {
+                        Notifier.shared.post(title: "✅ \(s.name)", body: "思考结束,待查看")
+                    }
+                case .cameOnline(let s):
+                    if d.object(forKey: "notifyPresence") as? Bool ?? false {
+                        Notifier.shared.post(title: "🟢 \(s.name)", body: "已上线")
+                    }
+                case .wentOffline(let s):
+                    if d.object(forKey: "notifyPresence") as? Bool ?? false {
+                        Notifier.shared.post(title: "💤 \(s.name)", body: "已离线")
+                    }
+                }
+            }
+        }
+        p.start()
+        Notifier.shared.bootstrap()
     }
 
     var body: some Scene {
         MenuBarExtra {
-            PopupView(poller: poller, officeURL: officeURL)
-            Divider()
-            Button("退出") { NSApplication.shared.terminate(nil) }
-            .keyboardShortcut("q")
+            PopupView(poller: poller)
         } label: {
-            StatusBarIcon(state: poller.overall, unread: poller.seats.reduce(0) { $0 + $1.unreadDM })
+            StatusBarIcon(state: poller.overall,
+                         unread: poller.seats.reduce(0) { $0 + $1.unreadDM })
         }
         .menuBarExtraStyle(.window)
         .commands {
-            CommandGroup(replacing: .newItem) {} // 去掉无关菜单
-            CommandMenu("Widget") {
-                Button("立即刷新") { poller.poll() }
-                    .keyboardShortcut("r")
-            }
+            CommandGroup(replacing: .newItem) {}
         }
     }
-
-    // app 启动时开始轮询
-    private func onAppear() {}
 }
 
 extension Color {
