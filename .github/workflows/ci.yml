@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: "Build (debug, zero warnings)"
+        run: |
+          swift build 2>&1 | tee build.log
+          ! grep -qE "error:|warning:" build.log
+
+      - name: "Build release + package .app"
+        run: |
+          ./scripts/build-app.sh
+          test -d build/AgentsWidget.app
+          codesign --verify --deep build/AgentsWidget.app
+
+      - name: "Sanity: Info.plist fields"
+        run: |
+          PLIST=build/AgentsWidget.app/Contents/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$PLIST" | grep -qx "com.wezchow.agents-widget"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$PLIST" | grep -qx "AgentsWidget"
+          /usr/libexec/PlistBuddy -c "Print :LSUIElement" "$PLIST" | grep -qx "true"
+
+      - name: "English-only policy"
+        run: |
+          # Repo language policy: no CJK characters in tracked source/docs.
+          # Uses python3 (macOS runners ship BSD grep without -P support).
+          python3 - <<'PY'
+          import re, subprocess, sys
+          bad = []
+          for f in subprocess.run(['git', 'ls-files'], capture_output=True,
+                                  text=True).stdout.split():
+              if not re.search(r'\.(swift|md|sh|plist)$', f):
+                  continue
+              try:
+                  text = open(f, encoding='utf-8').read()
+              except Exception:
+                  continue
+              if re.search(r'[\u4e00-\u9fff]', text):
+                  bad.append(f)
+          if bad:
+              print('CJK characters found in:', *bad, sep='\n  ')
+              sys.exit(1)
+          print('English-only policy: OK')
+          PY
