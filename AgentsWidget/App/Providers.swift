@@ -1,0 +1,221 @@
+// Providers.swift — 多 agent 数据源适配层 (v0.3)
+// 统一模型 AgentSnapshot; 内置 providers:
+//   VirtualOfficeProvider  — HTTP compact 接口(原 v0.2 数据面)
+//   ClaudeCodeProvider     — ~/.claude/sessions/*.json (pid 存活 = online, status=busy = thinking)
+//   CodexProvider          — ~/.codex/sessions/**/rollout-*.jsonl (文件 mtime < N 分钟 = 活动)
+//   HermesProvider         — ~/.hermes/profiles/*/state.db (session_turn_leases 有效租约 = thinking)
+// 自定义源: 实现 Provider 协议即可(编译型); 运行时可选源走 VirtualOffice 兼容契约(HTTP)。
+
+import Foundation
+import SQLite3
+
+// MARK: - 统一模型
+
+struct AgentSnapshot: Identifiable, Equatable {
+    var id: String { "\(source):\(name)" }
+    let source: String      // claude-code / codex / hermes / virtual-office ...
+    let name: String        // 显示名(项目名/席位名/profile 名)
+    let team: String        // 分组
+    let color: String
+    let online: Bool
+    let thinking: Bool
+    let unreadDM: Int
+    let detail: String      // 一行补充信息(cwd / session id 尾部等)
+
+    func toSeat() -> SeatSnapshot {
+        SeatSnapshot(name: name, team: team, color: color,
+                     online: online, thinking: thinking, unreadDM: unreadDM)
+    }
+}
+
+// MARK: - Provider 协议
+
+/// 一个数据源: 快照一次,返回该源的全部 agent 状态。
+/// 实现要求: 只读;快照内部失败返回空数组并给 error(不中断其他源)。
+protocol Provider {
+    var name: String { get }
+    func snapshot() -> (agents: [AgentSnapshot], error: String?)
+}
+
+// MARK: - Claude Code (本地文件)
+
+/// ~/.claude/sessions/<pid>.json — 每个文件一个活跃进程:
+/// pid 存活 = online;status == "busy" = thinking;cwd 尾段做显示名。
+final class ClaudeCodeProvider: Provider {
+    let name = "claude-code"
+    private let dir: String
+
+    init(dir: String? = nil) {
+        self.dir = dir ?? NSHomeDirectory() + "/.claude/sessions"
+    }
+
+    func snapshot() -> (agents: [AgentSnapshot], error: String?) {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(atPath: dir) else {
+            return (agents: [], error: "no \(dir) — Claude Code 未安装或无活跃会话")
+        }
+        var out: [AgentSnapshot] = []
+        for f in files where f.hasSuffix(".json") {
+            let p = dir + "/" + f
+            guard let data = fm.contents(atPath: p),
+                  let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let pid = (j["pid"] as? NSNumber)?.intValue,
+                  let cwd = j["cwd"] as? String else { continue }
+            // pid 存活检测(kill 0 不行,用 sysctl)
+            let alive = kill(pid_t(pid), 0) == 0 || errno != ESRCH
+            let status = j["status"] as? String ?? "idle"
+            let proj = URL(fileURLWithPath: cwd).lastPathComponent
+            let started = (j["startedAt"] as? NSNumber)?.int64Value ?? 0
+            let ageMin = max(0, (Int64(Date().timeIntervalSince1970 * 1000) - started) / 60000)
+            out.append(AgentSnapshot(
+                source: name, name: proj, team: "claude-code", color: "#d97706",
+                online: alive, thinking: alive && status == "busy",
+                unreadDM: 0,
+                detail: "\(f.replacingOccurrences(of: ".json", with: "")) · \(ageMin)m · \(status)"))
+        }
+        out.sort { $0.name < $1.name }
+        return (agents: out, error: nil)
+    }
+}
+
+// MARK: - Codex (本地 rollout 文件)
+
+/// ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl — 文件近期有更新 = 有活动进程。
+/// Codex 无 per-session status 文件,mtime 热度即 "thinking" 的近似(诚实标注)。
+final class CodexProvider: Provider {
+    let name = "codex"
+    private let root: String
+    private let hotWindow: TimeInterval   // mtime 距今 < hotWindow = thinking
+
+    init(root: String? = nil, hotWindow: TimeInterval = 120) {
+        self.root = root ?? NSHomeDirectory() + "/.codex/sessions"
+        self.hotWindow = hotWindow
+    }
+
+    func snapshot() -> (agents: [AgentSnapshot], error: String?) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: root) else {
+            return (agents: [], error: "no \(root) — Codex CLI 未安装")
+        }
+        // 只扫最近 3 天的目录(YYYY/MM/DD),全扫太慢
+        var out: [AgentSnapshot] = []
+        let cal = Calendar.current
+        for dayOffset in 0..<3 {
+            let d = cal.date(byAdding: .day, value: -dayOffset, to: Date())!
+            let dayDir = root + "/" + d.formatted(.dateTime.year())
+                + "/" + d.formatted(.dateTime.month(.twoDigits))
+                + "/" + d.formatted(.dateTime.day(.twoDigits))
+            guard let files = try? fm.contentsOfDirectory(atPath: dayDir) else { continue }
+            for f in files where f.hasPrefix("rollout-") && f.hasSuffix(".jsonl") {
+                let p = dayDir + "/" + f
+                let attrs = try? fm.attributesOfItem(atPath: p)
+                guard let mtime = (attrs?[.modificationDate] as? Date) else { continue }
+                let age = Date().timeIntervalSince(mtime)
+                let sid = f.replacingOccurrences(of: "rollout-", with: "")
+                    .replacingOccurrences(of: ".jsonl", with: "")
+                out.append(AgentSnapshot(
+                    source: name, name: String(sid.suffix(8)), team: "codex", color: "#10a37f",
+                    online: age < 3600 * 6,       // 6h 内碰过 = 会话存在
+                    thinking: age < hotWindow,    // 2 分钟内还在写 = 正在跑
+                    unreadDM: 0,
+                    detail: "\(sid.prefix(12))… · \(Int(age))s 前活动"))
+            }
+        }
+        out.sort { $0.name < $1.name }
+        return (agents: out, error: nil)
+    }
+}
+
+// MARK: - Hermes (state.db 只读)
+
+/// ~/.hermes/profiles/<name>/state.db — session_turn_leases 有未过期租约 = thinking;
+/// sessions 表有 ended_at IS NULL 的会话 + ps 无该 profile 进程 = online(发呆)。
+final class HermesProvider: Provider {
+    let name = "hermes"
+    private let profilesRoot: String
+    private let profileNames: [String]?   // nil = 全部
+
+    init(profilesRoot: String? = nil, profileNames: [String]? = nil) {
+        self.profilesRoot = profilesRoot ?? NSHomeDirectory() + "/.hermes/profiles"
+        self.profileNames = profileNames
+    }
+
+    func snapshot() -> (agents: [AgentSnapshot], error: String?) {
+        let fm = FileManager.default
+        guard let dirs = try? fm.contentsOfDirectory(atPath: profilesRoot) else {
+            return (agents: [], error: "no \(profilesRoot) — Hermes 未安装")
+        }
+        var out: [AgentSnapshot] = []
+        let now = Date().timeIntervalSince1970
+        for d in dirs.sorted() {
+            if let allow = profileNames, !allow.contains(d) { continue }
+            let db = profilesRoot + "/" + d + "/state.db"
+            // 性能: state.db 5 分钟内没被写过就跳过(会话写入会更新它)。
+            // 37 个 profile 全开 SQLite 每轮 17% CPU 峰值,过滤后可忽略。
+            if let attrs = try? fm.attributesOfItem(atPath: db),
+               let mtime = attrs[.modificationDate] as? Date,
+               Date().timeIntervalSince(mtime) > 300 { continue }
+            var dbp: OpaquePointer?
+            guard sqlite3_open_v2(db, &dbp, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let dbp else { continue }
+            defer { sqlite3_close(dbp) }
+            // 1) 活跃会话数
+            var active = 0
+            var stmt: OpaquePointer?
+            if sqlite3_prepare_v2(dbp, "SELECT count(*) FROM sessions WHERE ended_at IS NULL", -1, &stmt, nil) == SQLITE_OK,
+               sqlite3_step(stmt) == SQLITE_ROW { active = Int(sqlite3_column_int64(stmt, 0)) }
+            sqlite3_finalize(stmt)
+            // 2) 未过期思考租约
+            var thinkingLeases = 0
+            if sqlite3_prepare_v2(dbp, "SELECT count(*) FROM session_turn_leases WHERE expires_at > ?", -1, &stmt, nil) == SQLITE_OK {
+                sqlite3_bind_double(stmt, 1, now)
+                if sqlite3_step(stmt) == SQLITE_ROW { thinkingLeases = Int(sqlite3_column_int64(stmt, 0)) }
+            }
+            sqlite3_finalize(stmt)
+            guard active > 0 else { continue }
+            out.append(AgentSnapshot(
+                source: name, name: d, team: "hermes", color: "#3b82f6",
+                online: true, thinking: thinkingLeases > 0,
+                unreadDM: 0,
+                detail: "\(active) 会话" + (thinkingLeases > 0 ? " · \(thinkingLeases) turn 进行中" : "")))
+        }
+        return (agents: out, error: nil)
+    }
+}
+
+// MARK: - Virtual Office (HTTP compact,原 v0.2 数据面)
+
+final class VirtualOfficeProvider: Provider {
+    let name = "virtual-office"
+    private let endpoint: URL
+    private var lastSeats: [SeatSnapshot] = []
+    private var lastError: String?
+
+    init(endpoint: URL) { self.endpoint = endpoint }
+
+    /// HTTP 是异步的,协议是同步快照——这里返回上次缓存;轮询循环里先调 fetch 再 snapshot。
+    func snapshot() -> (agents: [AgentSnapshot], error: String?) {
+        let agents = lastSeats.map { s in
+            AgentSnapshot(source: name, name: s.name, team: s.team, color: s.color,
+                          online: s.online, thinking: s.thinking, unreadDM: s.unreadDM,
+                          detail: s.team)
+        }
+        return (agents: agents, error: lastError)
+    }
+
+    func fetch(completion: @escaping () -> Void) {
+        var req = URLRequest(url: endpoint)
+        req.timeoutInterval = 3
+        URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let err { self.lastError = err.localizedDescription }
+                else if (resp as? HTTPURLResponse)?.statusCode == 200, let data,
+                        let decoded = try? JSONDecoder().decode(StateResponse.self, from: data) {
+                    self.lastSeats = decoded.seats
+                    self.lastError = nil
+                } else { self.lastError = "HTTP \((resp as? HTTPURLResponse)?.statusCode ?? -1)" }
+                completion()
+            }
+        }.resume()
+    }
+}

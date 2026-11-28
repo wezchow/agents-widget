@@ -59,7 +59,10 @@ enum SettingsStore {
 
 final class Notifier {
     static let shared = Notifier()
-    private let center = UNUserNotificationCenter.current()
+    /// 延迟创建: UNUserNotificationCenter.current() 在无 bundle 的 SPM 裸进程里
+    /// 会抛 NSInternalInconsistencyException(bundleProxyForCurrentProcess is nil)
+    /// ——必须在 isBundled 检查通过后才能触碰(2026-11-28 崩溃实测)。
+    private var center: UNUserNotificationCenter?
     private var authorized = false
 
     func bootstrap() {
@@ -67,14 +70,16 @@ final class Notifier {
             print("[notify] 未打包为 .app,通知不可用(用 scripts/build-app.sh 打包)")
             return
         }
-        center.requestAuthorization(options: [.alert, .sound]) { [weak self] granted, error in
+        let c = UNUserNotificationCenter.current()
+        center = c
+        c.requestAuthorization(options: [.alert, .sound]) { [weak self] granted, error in
             self?.authorized = granted
             if let error { print("[notify] auth error: \(error.localizedDescription)") }
         }
     }
 
     func post(title: String, body: String) {
-        guard authorized else { return }
+        guard authorized, let center else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
@@ -86,28 +91,40 @@ final class Notifier {
 // MARK: - Poller
 
 final class SeatPoller: ObservableObject {
-    @Published var seats: [SeatSnapshot] = []
+    @Published var agents: [AgentSnapshot] = []
     @Published var lastError: String?
     @Published var connected = false
+    @Published var sourceErrors: [String: String] = [:]
 
     /// 状态变迁回调(主线程)——App 侧按用户设置过滤后发通知
     var onTransitions: (([SeatTransition]) -> Void)?
 
     private var stopped = false
-    private var pending: URLSessionDataTask?
     private(set) var endpoint: URL
-    private var prevByName: [String: SeatSnapshot] = [:]
+    private var prevById: [String: AgentSnapshot] = [:]
     private var firstPoll = true
+
+    // 源开关(设置面板绑定)
+    var useVirtualOffice = true
+    var useClaudeCode = true
+    var useCodex = true
+    var useHermes = true
+
+    private lazy var voProvider = VirtualOfficeProvider(endpoint: endpoint)
+    private lazy var ccProvider = ClaudeCodeProvider()
+    private lazy var cxProvider = CodexProvider()
+    private lazy var hmProvider = HermesProvider()
 
     init(endpoint: URL) {
         self.endpoint = endpoint
-        poll()  // init 即拉一次——不依赖外部 start 调用时机
+        poll()
     }
 
     func setEndpoint(_ url: URL) {
         endpoint = url
+        voProvider = VirtualOfficeProvider(endpoint: url)
         firstPoll = true
-        prevByName = [:]
+        prevById = [:]
         poll()
     }
 
@@ -120,42 +137,73 @@ final class SeatPoller: ObservableObject {
         }
     }
 
-    func stop() { stopped = true; pending?.cancel(); pending = nil }
+    func stop() { stopped = true }
 
     func poll() {
-        var req = URLRequest(url: endpoint)
-        req.timeoutInterval = 3
-        let task = URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                if let err {
-                    self.connected = false
-                    self.lastError = err.localizedDescription
-                    self.scheduleNext()
-                    return
-                }
-                guard (resp as? HTTPURLResponse)?.statusCode == 200, let data else {
-                    self.connected = false
-                    self.lastError = "HTTP \((resp as? HTTPURLResponse)?.statusCode ?? -1)"
-                    self.scheduleNext()
-                    return
-                }
-                do {
-                    let decoded = try JSONDecoder().decode(StateResponse.self, from: data)
-                    let events = self.detectTransitions(decoded.seats)
-                    self.seats = decoded.seats
-                    self.connected = true
-                    self.lastError = nil
-                    if !events.isEmpty { self.onTransitions?(events) }
-                } catch {
-                    self.connected = false
-                    self.lastError = "decode: \(error.localizedDescription)"
-                }
-                self.scheduleNext()
+        // 1) 异步源先拉(virtual-office HTTP)
+        var pendingAsync = useVirtualOffice
+        var merged: [AgentSnapshot] = []
+        var errors: [String: String] = [:]
+
+        let finish = { [weak self] (extra: [AgentSnapshot], srcErrors: [String: String]) in
+            guard let self else { return }
+            merged.append(contentsOf: extra)
+            errors.merge(srcErrors) { _, new in new }
+            if pendingAsync {
+                // 同步源此刻已并进来
+                self.applySnapshot(merged, errors: errors)
             }
         }
-        pending = task
-        task.resume()
+
+        // 2) 同步源快照(文件/SQLite 读,毫秒级)
+        if useVirtualOffice {
+            let (a, e) = voProvider.snapshot()
+            merged.append(contentsOf: a)
+            if let e { errors[voProvider.name] = e }
+            voProvider.fetch { [weak self] in
+                guard let self else { return }
+                // fetch 完成后重新组一次完整快照
+                self.pollSync()
+            }
+        } else {
+            pollSync()
+        }
+    }
+
+    private func pollSync() {
+        var merged: [AgentSnapshot] = []
+        var errors: [String: String] = [:]
+        if useVirtualOffice {
+            let (a, e) = voProvider.snapshot()
+            merged.append(contentsOf: a)
+            if let e { errors[voProvider.name] = e }
+        }
+        if useClaudeCode {
+            let (a, e) = ccProvider.snapshot()
+            merged.append(contentsOf: a)
+            if let e { errors[ccProvider.name] = e }
+        }
+        if useCodex {
+            let (a, e) = cxProvider.snapshot()
+            merged.append(contentsOf: a)
+            if let e { errors[cxProvider.name] = e }
+        }
+        if useHermes {
+            let (a, e) = hmProvider.snapshot()
+            merged.append(contentsOf: a)
+            if let e { errors[hmProvider.name] = e }
+        }
+        applySnapshot(merged, errors: errors)
+    }
+
+    private func applySnapshot(_ all: [AgentSnapshot], errors: [String: String]) {
+        let events = detectTransitions(all)
+        agents = all
+        sourceErrors = errors
+        connected = !errors.isEmpty || !all.isEmpty
+        lastError = errors.values.first
+        if !events.isEmpty { onTransitions?(events) }
+        scheduleNext()
     }
 
     private func scheduleNext() {
@@ -165,49 +213,53 @@ final class SeatPoller: ObservableObject {
         }
     }
 
-    private func detectTransitions(_ newSeats: [SeatSnapshot]) -> [SeatTransition] {
+    private func detectTransitions(_ newAgents: [AgentSnapshot]) -> [SeatTransition] {
         var events: [SeatTransition] = []
-        let newByName = Dictionary(uniqueKeysWithValues: newSeats.map { ($0.name, $0) })
+        let newById = Dictionary(uniqueKeysWithValues: newAgents.map { ($0.id, $0) })
         if !firstPoll {
-            for s in newSeats {
-                guard let p = prevByName[s.name] else { continue }
-                if s.unreadDM > p.unreadDM { events.append(.newDM(s, s.unreadDM - p.unreadDM)) }
-                if s.thinking && !p.thinking { events.append(.thinkingStart(s)) }
-                if !s.thinking && p.thinking { events.append(.thinkingEnd(s)) }
-                if s.online && !p.online { events.append(.cameOnline(s)) }
-                if !s.online && p.online { events.append(.wentOffline(s)) }
+            for s in newAgents {
+                guard let p = prevById[s.id] else { continue }
+                if s.unreadDM > p.unreadDM { events.append(.newDM(s.toSeat(), s.unreadDM - p.unreadDM)) }
+                if s.thinking && !p.thinking { events.append(.thinkingStart(s.toSeat())) }
+                if !s.thinking && p.thinking { events.append(.thinkingEnd(s.toSeat())) }
+                if s.online && !p.online { events.append(.cameOnline(s.toSeat())) }
+                if !s.online && p.online { events.append(.wentOffline(s.toSeat())) }
             }
         }
         firstPoll = false
-        prevByName = newByName
+        prevById = newById
         return events
     }
 
     var overall: OverallState {
-        if seats.contains(where: { $0.unreadDM > 0 }) { return .hasUnread }
-        if seats.contains(where: { $0.thinking }) { return .thinking }
-        if seats.contains(where: { $0.online }) { return .idle }
+        if agents.contains(where: { $0.unreadDM > 0 }) { return .hasUnread }
+        if agents.contains(where: { $0.thinking }) { return .thinking }
+        if agents.contains(where: { $0.online }) { return .idle }
         return .allOffline
     }
 }
 
 // MARK: - Views
 
-struct SeatRow: View {
-    let seat: SeatSnapshot
+struct AgentRow: View {
+    let agent: AgentSnapshot
     var onOpen: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            Circle().fill(Color(hex: seat.color) ?? .accentColor)
+            Circle().fill(Color(hex: agent.color) ?? .accentColor)
                 .frame(width: 8, height: 8)
-            Text(seat.name).font(.system(size: 12, weight: .medium)).frame(width: 110, alignment: .leading)
-            if seat.unreadDM > 0 {
-                Text("📨 \(seat.unreadDM)").font(.system(size: 11, weight: .bold)).foregroundStyle(.orange)
-            } else if seat.thinking {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(agent.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                Text(agent.detail).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            .frame(width: 148, alignment: .leading)
+            if agent.unreadDM > 0 {
+                Text("📨 \(agent.unreadDM)").font(.system(size: 11, weight: .bold)).foregroundStyle(.orange)
+            } else if agent.thinking {
                 ThinkingDots().frame(width: 26)
                 Text("思考中").font(.system(size: 11)).foregroundStyle(.cyan)
-            } else if seat.online {
+            } else if agent.online {
                 Text("发呆").font(.system(size: 11)).foregroundStyle(.green)
             } else {
                 Text("💤").font(.system(size: 11))
@@ -263,6 +315,10 @@ struct StatusBarIcon: View {
 
 struct PopupView: View {
     @ObservedObject var poller: SeatPoller
+    @AppStorage("srcVirtualOffice") private var srcVirtualOffice = true
+    @AppStorage("srcClaudeCode") private var srcClaudeCode = true
+    @AppStorage("srcCodex") private var srcCodex = true
+    @AppStorage("srcHermes") private var srcHermes = true
     @AppStorage("notifyDM") private var notifyDM = true
     @AppStorage("notifyThinkingStart") private var notifyThinkingStart = false
     @AppStorage("notifyThinkingEnd") private var notifyThinkingEnd = false
@@ -293,14 +349,16 @@ struct PopupView: View {
             // 席位列表(按 team 分组,点击席位打开完整版)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(groupedTeams, id: \.0) { team, teamSeats in
+                    ForEach(groupedTeams, id: \.0) { team, teamAgents in
                         HStack {
                             Text(team.uppercased()).font(.system(size: 9, weight: .bold))
                                 .foregroundStyle(.secondary).tracking(1)
                             Divider().frame(maxWidth: .infinity)
                         }.padding(.horizontal, 10).padding(.top, 6)
-                        ForEach(teamSeats) { seat in
-                            SeatRow(seat: seat) { NSWorkspace.shared.open(SettingsStore.officeURL) }
+                        ForEach(teamAgents) { agent in
+                            AgentRow(agent: agent) {
+                                NSWorkspace.shared.open(SettingsStore.officeURL)
+                            }
                         }
                     }
                 }
@@ -329,6 +387,16 @@ struct PopupView: View {
                                 Button("保存") { save() }.font(.system(size: 10))
                             }
                         }
+                        Divider()
+                        Text("数据源").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
+                        Toggle("Virtual Office (HTTP)", isOn: $srcVirtualOffice).font(.system(size: 11))
+                            .onChange(of: srcVirtualOffice) { _, on in poller.useVirtualOffice = on }
+                        Toggle("Claude Code (本地)", isOn: $srcClaudeCode).font(.system(size: 11))
+                            .onChange(of: srcClaudeCode) { _, on in poller.useClaudeCode = on }
+                        Toggle("Codex (本地)", isOn: $srcCodex).font(.system(size: 11))
+                            .onChange(of: srcCodex) { _, on in poller.useCodex = on }
+                        Toggle("Hermes (本地)", isOn: $srcHermes).font(.system(size: 11))
+                            .onChange(of: srcHermes) { _, on in poller.useHermes = on }
                         Divider()
                         Toggle("通知: 新消息", isOn: $notifyDM).font(.system(size: 11))
                         Toggle("通知: 开始思考", isOn: $notifyThinkingStart).font(.system(size: 11))
@@ -391,14 +459,14 @@ struct PopupView: View {
     }
 
     var summaryText: String {
-        let online = poller.seats.filter(\.online).count
-        let thinking = poller.seats.filter(\.thinking).count
-        let unread = poller.seats.reduce(0) { $0 + $1.unreadDM }
+        let online = poller.agents.filter(\.online).count
+        let thinking = poller.agents.filter(\.thinking).count
+        let unread = poller.agents.reduce(0) { $0 + $1.unreadDM }
         return "在线 \(online) · 思考中 \(thinking) · 未读 \(unread)"
     }
 
-    var groupedTeams: [(String, [SeatSnapshot])] {
-        Dictionary(grouping: poller.seats, by: \.team)
+    var groupedTeams: [(String, [AgentSnapshot])] {
+        Dictionary(grouping: poller.agents, by: \.team)
             .sorted { $0.key < $1.key }
             .map { ($0.key, $0.value) }
     }
@@ -450,7 +518,7 @@ struct AgentsWidgetApp: App {
             PopupView(poller: poller)
         } label: {
             StatusBarIcon(state: poller.overall,
-                         unread: poller.seats.reduce(0) { $0 + $1.unreadDM })
+                         unread: poller.agents.reduce(0) { $0 + $1.unreadDM })
         }
         .menuBarExtraStyle(.window)
         .commands {

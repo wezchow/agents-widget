@@ -1,8 +1,17 @@
 # Agents Widget
 
-macOS 菜单栏 App：一眼看清本地 AI Agent 组织的实时状态——谁在线、谁在思考、谁给你发了消息、谁在睡觉。
+macOS 菜单栏 App：一眼看清本机运行的**各种** AI agent——谁在线、谁在思考、谁给你发了消息、谁在睡觉。
 
-适合与任何提供"席位状态 JSON 接口"的 agent 监控服务配套使用。默认对接 [Virtual Office](#virtual-office-对接) 风格的 `/api/state?compact=1` 接口。
+**多 agent 支持（v0.3）**——内置四个数据源，面板里可开关：
+
+| 数据源 | 机制 | 状态语义 |
+|---|---|---|
+| **Claude Code** | 读 `~/.claude/sessions/*.json`（每会话一文件） | pid 存活 = 在线；`status=busy` = 思考中 |
+| **Codex** | 扫 `~/.codex/sessions/**/rollout-*.jsonl`（近 3 天） | 文件 2 分钟内有写入 = 思考中（mtime 近似，诚实标注） |
+| **Hermes** | 读 `~/.hermes/profiles/*/state.db`（SQLite 只读，mtime>5min 的库跳过） | 有未结束会话 = 在线；`session_turn_leases` 有有效租约 = 思考中 |
+| **Virtual Office** | HTTP `/api/state?compact=1`（异步源，适配自建监控服务） | 服务端定义四态 |
+
+所有本地源**只读**，HTTP 契约不携带消息内容（计数零泄露面）。想接入其他 agent：实现 `Provider` 协议一个 `snapshot()` 函数即可（见 `App/Providers.swift`）。
 
 ## 功能
 
