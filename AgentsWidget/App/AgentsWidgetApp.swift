@@ -203,29 +203,12 @@ final class SeatPoller: ObservableObject {
     func stop() { stopped = true }
 
     func poll() {
-        // 1) Kick off the async source first (virtual-office HTTP)
-        var pendingAsync = useVirtualOffice
-        var merged: [AgentSnapshot] = []
-        var errors: [String: String] = [:]
-
-        let finish = { [weak self] (extra: [AgentSnapshot], srcErrors: [String: String]) in
-            guard let self else { return }
-            merged.append(contentsOf: extra)
-            errors.merge(srcErrors) { _, new in new }
-            if pendingAsync {
-                // synchronous sources are already merged in
-                self.applySnapshot(merged, errors: errors)
-            }
-        }
-
-        // 2) Snapshot sync sources (file/SQLite reads, milliseconds)
+        // Async source first (virtual-office HTTP): fetch, then assemble the
+        // full snapshot across all sources. Without async sources, assemble
+        // immediately.
         if useVirtualOffice {
-            let (a, e) = voProvider.snapshot()
-            merged.append(contentsOf: a)
-            if let e { errors[voProvider.name] = e }
             voProvider.fetch { [weak self] in
                 guard let self else { return }
-                // after fetch completes, assemble a fresh full snapshot
                 self.pollSync()
             }
         } else {

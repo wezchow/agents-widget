@@ -59,7 +59,7 @@ final class ClaudeCodeProvider: Provider {
         guard kill(pid, 0) == 0 || errno != ESRCH else { return false }
         guard startedAtMs > 0 else { return true }
         var info = proc_bsdinfo()
-        var size = MemoryLayout<proc_bsdinfo>.size
+        let size = MemoryLayout<proc_bsdinfo>.size
         let result = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(size))
         guard result == size else { return false }
         let procStartSec = Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1e6
@@ -193,8 +193,6 @@ final class HermesProvider: Provider {
             var leaseCount = 0
             var lastTitle: String?
             var lastActivity: Double = 0
-            var lastMsgCount = 0
-            var lastSessionId = ""
             if sqlite3_prepare_v2(dbp, """
                 SELECT count(*), MAX(last_activity_at) FROM sessions
                 WHERE ended_at IS NULL AND archived = 0 AND hidden = 0
@@ -221,10 +219,8 @@ final class HermesProvider: Provider {
                 """, -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW {
                 if let t = sqlite3_column_text(stmt, 0) { lastTitle = String(cString: t) }
                 lastActivity = sqlite3_column_double(stmt, 1)
-                lastMsgCount = Int(sqlite3_column_int64(stmt, 2))
                 if let x = sqlite3_column_text(stmt, 3) { lastDesc = String(cString: x) }
                 if let x = sqlite3_column_text(stmt, 4) { lastCwd = String(cString: x) }
-                if let x = sqlite3_column_text(stmt, 5) { lastSessionId = String(cString: x) }
             }
             sqlite3_finalize(stmt)
 
