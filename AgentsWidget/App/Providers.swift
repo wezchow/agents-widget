@@ -52,6 +52,20 @@ final class ClaudeCodeProvider: Provider {
         self.dir = dir ?? NSHomeDirectory() + "/.claude/sessions"
     }
 
+    /// kill 0 + sysctl 进程起始时间比对(秒级,足够防复用)
+    static func pidAlive(_ pid: pid_t, startedAtMs: Int64) -> Bool {
+        guard kill(pid, 0) == 0 || errno != ESRCH else { return false }
+        guard startedAtMs > 0 else { return true }
+        var info = proc_bsdinfo()
+        var size = MemoryLayout<proc_bsdinfo>.size
+        let result = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(size))
+        guard result == size else { return false }
+        let procStartSec = Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1e6
+        let fileStartSec = Double(startedAtMs) / 1000.0
+        // 进程实际启动时间与记录起始差 < 5s 视为同一进程
+        return abs(procStartSec - fileStartSec) < 5
+    }
+
     func snapshot() -> (agents: [AgentSnapshot], error: String?) {
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(atPath: dir) else {
@@ -64,11 +78,13 @@ final class ClaudeCodeProvider: Provider {
                   let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let pid = (j["pid"] as? NSNumber)?.intValue,
                   let cwd = j["cwd"] as? String else { continue }
-            // pid 存活检测(kill 0 不行,用 sysctl)
-            let alive = kill(pid_t(pid), 0) == 0 || errno != ESRCH
+            let startedMs = (j["startedAt"] as? NSNumber)?.int64Value ?? 0
+            let started = startedMs
+            // pid 存活检测 + 复用防护: kill 0 只证明 pid 存在;
+            // 配合 sysctl 的 start time 与文件记录的 startedAt 比对,防 pid 复用误报
+            let alive = Self.pidAlive(pid_t(pid), startedAtMs: startedMs)
             let status = j["status"] as? String ?? "idle"
             let proj = URL(fileURLWithPath: cwd).lastPathComponent
-            let started = (j["startedAt"] as? NSNumber)?.int64Value ?? 0
             let ageMin = max(0, (Int64(Date().timeIntervalSince1970 * 1000) - started) / 60000)
             out.append(AgentSnapshot(
                 source: name, name: proj, team: "claude-code", color: "#d97706",

@@ -16,7 +16,8 @@ macOS 菜单栏 App：一眼看清本机运行的**各种** AI agent——谁在
 ## 功能
 
 - **菜单栏四态图标**：💤 全员离线 / 🟢 在线发呆 / 💭 有人思考中（脉动动画）/ 📨 有未读消息（角标计数）
-- **状态变迁通知**（v0.2）：agent 状态变化推送 macOS 通知——新消息（默认开）/ 开始思考 / 思考结束 / 上下线（后三者默认关，面板内可开）
+- **状态变迁通知**：agent 状态变化推送 macOS 通知——新消息（默认开）/ 开始思考 / 思考结束 / 上下线（后三者默认关，面板内可开）
+- **通知节流聚合**（v0.6）：5 秒窗口内的事件合并成一条（`💭 3 人开始工作: eva, planner, qa`）；DM 永远单发；启动后 30 秒静默期防止首轮快照重放成通知雨。背景实测：13 个高活跃 agent 每小时 1400+ 消息，逐条通知不可用
 - **面板内设置**（v0.2）：数据源 URL、通知开关全部在面板里改，不用再敲 `defaults write`
 - **点击展开席位面板**：按团队分组（可折叠，状态记忆），组内排序 思考中 > 未读 > 发呆 > 离线；每席位显示 颜色 · 名字 · 状态 · 未读计数 · detail 行
 - **"在干嘛"直读**（v0.5）：hermes detail 行显示会话的实时活动描述——`terminal command running (355s elapsed)` / `receiving stream response` / `context compression in progress`，来自 sessions 表 `last_activity_description`

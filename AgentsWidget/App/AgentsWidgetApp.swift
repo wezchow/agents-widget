@@ -88,6 +88,62 @@ final class Notifier {
     }
 }
 
+// MARK: - 通知节流聚合
+
+/// 5s 窗口内合并: 1 条事件 → 单发;多条 → "💭 3 人开始工作: eva, planner, qa"。
+/// 背景: 13 个高活跃 agent 每小时 1400+ 消息,逐条通知 = 通知雨。
+struct PendingNotice: Hashable {
+    let icon: String
+    let who: String
+    let what: String
+    let weight: Int   // 0=DM(重要,单发) 1=工作 2=在场
+}
+
+final class NotifierAggregator {
+    private var buffer: [PendingNotice] = []
+    private var flushScheduled = false
+    /// 冷启动静默: app 刚启动时首轮快照会把"全员上线"当变迁重放——30s 内丢非 DM 事件
+    private let quietUntil = Date().addingTimeInterval(30)
+
+    func add(_ n: PendingNotice) {
+        if Date() < quietUntil && n.weight > 0 { return }
+        buffer.append(n)
+        guard !flushScheduled else { return }
+        flushScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            self?.flush()
+        }
+    }
+
+    private func flush() {
+        flushScheduled = false
+        defer { buffer.removeAll() }
+        guard !buffer.isEmpty else { return }
+        // 去重(同 agent 同事件可能在一个窗口内出现多次)
+        var seen = Set<PendingNotice>()
+        let uniq = buffer.filter { seen.insert($0).inserted }
+        // DM 永远单发(最重要,不合并)
+        let dms = uniq.filter { $0.weight == 0 }
+        for dm in dms {
+            Notifier.shared.post(title: "\(dm.icon) \(dm.who)", body: dm.what)
+        }
+        let rest = uniq.filter { $0.weight > 0 }
+        guard !rest.isEmpty else { return }
+        // 按事件类型分组聚合
+        let byKind = Dictionary(grouping: rest, by: \.what)
+        for (what, group) in byKind {
+            if group.count == 1, let only = group.first {
+                Notifier.shared.post(title: "\(only.icon) \(only.who)", body: what)
+            } else {
+                let names = group.prefix(4).map(\.who).joined(separator: ", ")
+                let more = group.count > 4 ? " +\(group.count - 4)" : ""
+                Notifier.shared.post(title: "\(group[0].icon) \(group.count) 人\(what)",
+                                     body: "\(names)\(more)")
+            }
+        }
+    }
+}
+
 // MARK: - Poller
 
 final class SeatPoller: ObservableObject {
@@ -549,30 +605,31 @@ struct AgentsWidgetApp: App {
     init() {
         let p = SeatPoller(endpoint: SettingsStore.endpoint)
         _poller = StateObject(wrappedValue: p)
-        // 变迁 → 通知(按用户设置过滤;键未写时用默认值)
+        // 变迁 → 通知(节流聚合: 同一 5s 窗口内的事件合并成一条,防通知雨)
         let d = UserDefaults.standard
+        let agg = NotifierAggregator()
         p.onTransitions = { events in
             for e in events {
                 switch e {
                 case .newDM(let s, let n):
                     if d.object(forKey: "notifyDM") as? Bool ?? true {
-                        Notifier.shared.post(title: "📨 \(s.name)", body: "\(n) 条新消息")
+                        agg.add(.init(icon: "📨", who: s.name, what: "\(n) 条新消息", weight: 0))
                     }
                 case .thinkingStart(let s):
                     if d.object(forKey: "notifyThinkingStart") as? Bool ?? false {
-                        Notifier.shared.post(title: "💭 \(s.name)", body: "开始思考")
+                        agg.add(.init(icon: "💭", who: s.name, what: "开始工作", weight: 1))
                     }
                 case .thinkingEnd(let s):
                     if d.object(forKey: "notifyThinkingEnd") as? Bool ?? false {
-                        Notifier.shared.post(title: "✅ \(s.name)", body: "思考结束,待查看")
+                        agg.add(.init(icon: "✅", who: s.name, what: "完成", weight: 1))
                     }
                 case .cameOnline(let s):
                     if d.object(forKey: "notifyPresence") as? Bool ?? false {
-                        Notifier.shared.post(title: "🟢 \(s.name)", body: "已上线")
+                        agg.add(.init(icon: "🟢", who: s.name, what: "上线", weight: 2))
                     }
                 case .wentOffline(let s):
                     if d.object(forKey: "notifyPresence") as? Bool ?? false {
-                        Notifier.shared.post(title: "💤 \(s.name)", body: "已离线")
+                        agg.add(.init(icon: "💤", who: s.name, what: "离线", weight: 2))
                     }
                 }
             }
