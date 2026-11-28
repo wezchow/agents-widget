@@ -613,8 +613,15 @@ struct AgentsWidgetApp: App {
     init() {
         let p = SeatPoller(endpoint: SettingsStore.endpoint)
         _poller = StateObject(wrappedValue: p)
-        // Transitions → notifications (throttled: events inside the same 5s window coalesce)
+        // Seed source toggles from persisted settings — the @AppStorage bindings
+        // only propagate on user interaction, so without this a restart silently
+        // re-enables every source the user turned off.
         let d = UserDefaults.standard
+        p.useVirtualOffice = d.object(forKey: "srcVirtualOffice") as? Bool ?? true
+        p.useClaudeCode = d.object(forKey: "srcClaudeCode") as? Bool ?? true
+        p.useCodex = d.object(forKey: "srcCodex") as? Bool ?? true
+        p.useHermes = d.object(forKey: "srcHermes") as? Bool ?? true
+        // Transitions → notifications (throttled: events inside the same 5s window coalesce)
         let agg = NotifierAggregator()
         p.onTransitions = { events in
             for e in events {

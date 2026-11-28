@@ -30,7 +30,10 @@ All local sources are **read-only**, and the HTTP contract carries counts only â
 
 ## Screenshot
 
-*(TODO: menu bar screenshot with the first release)*
+![Panel](docs/screenshot-panel.png)
+
+*A six-agent demo (mock data): two working, one with unread messages, one asleep â€” grouped by team, sorted working-first. The header summarizes online/working/unread at a glance.*
+
 
 ## Install
 
