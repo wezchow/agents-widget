@@ -241,9 +241,19 @@ final class SeatPoller: ObservableObject {
 
 // MARK: - Views
 
+/// 执行 agent 的点击动作: URL → 浏览器;命令 → Terminal 新窗口执行
+func performAgentAction(_ agent: AgentSnapshot) {
+    if let url = agent.actionURL {
+        NSWorkspace.shared.open(url)
+    } else if let cmd = agent.actionCommand {
+        let apple = "tell application \"Terminal\" to do script \"\(cmd.replacingOccurrences(of: "\"", with: "\\\\"))\""
+        let osa = NSAppleScript(source: apple)
+        osa?.executeAndReturnError(nil)
+    }
+}
+
 struct AgentRow: View {
     let agent: AgentSnapshot
-    var onOpen: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
@@ -268,7 +278,10 @@ struct AgentRow: View {
         }
         .padding(.vertical, 1)
         .contentShape(Rectangle())
-        .onTapGesture(perform: onOpen)
+        .onHover { h in
+            if h { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        }
+        .onTapGesture { performAgentAction(agent) }
     }
 }
 
@@ -289,6 +302,7 @@ struct ThinkingDots: View {
 struct StatusBarIcon: View {
     let state: OverallState
     let unread: Int
+    var thinkingCount: Int = 0
     @State private var pulse = false
 
     var body: some View {
@@ -296,10 +310,15 @@ struct StatusBarIcon: View {
         case .allOffline: Text("💤")
         case .idle:       Image(systemName: "circle.fill").font(.system(size: 9)).foregroundStyle(.green)
         case .thinking:
-            Text("💭").font(.system(size: 13))
-                .offset(y: pulse ? -1.5 : 1)
-                .animation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true), value: pulse)
-                .onAppear { pulse = true }
+            HStack(spacing: 0) {
+                Text("💭").font(.system(size: 13))
+                    .offset(y: pulse ? -1.5 : 1)
+                    .animation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true), value: pulse)
+                    .onAppear { pulse = true }
+                if thinkingCount > 1 {
+                    Text("\(thinkingCount)").font(.system(size: 10, weight: .bold)).foregroundStyle(.cyan)
+                }
+            }
         case .hasUnread:
             Text("📨").font(.system(size: 13))
                 .overlay(alignment: .topTrailing) {
@@ -385,10 +404,8 @@ struct PopupView: View {
                         .contentShape(Rectangle())
                         .onTapGesture { toggleCollapse(team) }
                         if !collapsedTeams.contains(team) {
-                            ForEach(visibleAgents(teamAgents)) { agent in
-                                AgentRow(agent: agent) {
-                                    NSWorkspace.shared.open(SettingsStore.officeURL)
-                                }
+                            ForEach(sortedAgents(visibleAgents(teamAgents))) { agent in
+                                AgentRow(agent: agent)
                             }
                         }
                     }
@@ -496,6 +513,20 @@ struct PopupView: View {
         return "在线 \(online) · 思考中 \(thinking) · 未读 \(unread)"
     }
 
+    /// 组内排序: 思考中 > 未读 > 在线发呆 > 离线
+    private func sortedAgents(_ all: [AgentSnapshot]) -> [AgentSnapshot] {
+        all.sorted { a, b in
+            func rank(_ x: AgentSnapshot) -> Int {
+                if x.thinking { return 0 }
+                if x.unreadDM > 0 { return 1 }
+                if x.online { return 2 }
+                return 3
+            }
+            let (ra, rb) = (rank(a), rank(b))
+            return ra == rb ? a.name < b.name : ra < rb
+        }
+    }
+
     /// activeOnly 模式: 只显示 思考中 或 有未读 的 agent
     private func visibleAgents(_ all: [AgentSnapshot]) -> [AgentSnapshot] {
         guard activeOnly else { return all }
@@ -555,7 +586,8 @@ struct AgentsWidgetApp: App {
             PopupView(poller: poller)
         } label: {
             StatusBarIcon(state: poller.overall,
-                         unread: poller.agents.reduce(0) { $0 + $1.unreadDM })
+                         unread: poller.agents.reduce(0) { $0 + $1.unreadDM },
+                         thinkingCount: poller.agents.filter(\.thinking).count)
         }
         .menuBarExtraStyle(.window)
         .commands {

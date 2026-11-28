@@ -8,7 +8,7 @@ macOS 菜单栏 App：一眼看清本机运行的**各种** AI agent——谁在
 |---|---|---|
 | **Claude Code** | 读 `~/.claude/sessions/*.json`（每会话一文件） | pid 存活 = 在线；`status=busy` = 思考中 |
 | **Codex** | 扫 `~/.codex/sessions/**/rollout-*.jsonl`（近 3 天） | 文件 2 分钟内有写入 = 思考中（mtime 近似，诚实标注） |
-| **Hermes** | 读 `~/.hermes/profiles/*/state.db`（SQLite 只读，mtime>5min 的库跳过） | 最近 30 分钟有活动或持有租约 = 在线；`session_turn_leases` 有效租约 = 思考中；detail 行显示最近会话 title |
+| **Hermes** | 读 `~/.hermes/profiles/*/state.db`（SQLite 只读，mtime>5min 的库跳过） | 最近 30 分钟有活动或持有租约 = 在线；`session_turn_leases` 有效租约 = 思考中；detail 显示活动描述 |
 | **Virtual Office** | HTTP `/api/state?compact=1`（异步源，适配自建监控服务） | 服务端定义四态 |
 
 所有本地源**只读**，HTTP 契约不携带消息内容（计数零泄露面）。想接入其他 agent：实现 `Provider` 协议一个 `snapshot()` 函数即可（见 `App/Providers.swift`）。
@@ -18,7 +18,9 @@ macOS 菜单栏 App：一眼看清本机运行的**各种** AI agent——谁在
 - **菜单栏四态图标**：💤 全员离线 / 🟢 在线发呆 / 💭 有人思考中（脉动动画）/ 📨 有未读消息（角标计数）
 - **状态变迁通知**（v0.2）：agent 状态变化推送 macOS 通知——新消息（默认开）/ 开始思考 / 思考结束 / 上下线（后三者默认关，面板内可开）
 - **面板内设置**（v0.2）：数据源 URL、通知开关全部在面板里改，不用再敲 `defaults write`
-- **点击展开席位面板**：按团队分组（可折叠，状态记忆），每席位显示 颜色 · 名字 · 状态 · 未读计数 · detail 行（会话 title / 活动时间 / 消息数）
+- **点击展开席位面板**：按团队分组（可折叠，状态记忆），组内排序 思考中 > 未读 > 发呆 > 离线；每席位显示 颜色 · 名字 · 状态 · 未读计数 · detail 行
+- **"在干嘛"直读**（v0.5）：hermes detail 行显示会话的实时活动描述——`terminal command running (355s elapsed)` / `receiving stream response` / `context compression in progress`，来自 sessions 表 `last_activity_description`
+- **点击直达**（v0.5）：VO 行 → 浏览器开完整版；hermes 行 → Terminal 打开该会话的工作目录；claude-code 行 → Terminal 执行 `claude --resume <sessionId>`（首次点击需授权控制 Terminal）
 - **只看活动**（v0.4，默认开）：过滤掉发呆和离线的 agent——本机 37 个 hermes profile 只有约 6 个真实活动时，避免僵尸行淹没视野
 - **僵尸治理**（v0.4）：hermes 源的在线判定从"有 open session"收紧为"最近 30 分钟有活动或持有 turn 租约"
 - **开机自启**（v0.2）：打包为 .app 后面板内一键 SMAppService 注册

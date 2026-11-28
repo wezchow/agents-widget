@@ -21,6 +21,9 @@ struct AgentSnapshot: Identifiable, Equatable {
     let thinking: Bool
     let unreadDM: Int
     let detail: String      // 一行补充信息(cwd / session id 尾部等)
+    /// 点击动作: URL(用浏览器开) 或 shell 命令(用 Terminal 跑);nil = 无动作
+    let actionURL: URL?
+    let actionCommand: String?
 
     func toSeat() -> SeatSnapshot {
         SeatSnapshot(name: name, team: team, color: color,
@@ -71,7 +74,9 @@ final class ClaudeCodeProvider: Provider {
                 source: name, name: proj, team: "claude-code", color: "#d97706",
                 online: alive, thinking: alive && status == "busy",
                 unreadDM: 0,
-                detail: "\(f.replacingOccurrences(of: ".json", with: "")) · \(ageMin)m · \(status)"))
+                detail: status == "busy" ? "处理中 · \(ageMin)m" : (alive ? "idle · \(ageMin)m" : "进程已退出"),
+                actionURL: nil,
+                actionCommand: "cd \(shellEscape(cwd)) && claude --resume \(j["sessionId"] as? String ?? "")"))
         }
         out.sort { $0.name < $1.name }
         return (agents: out, error: nil)
@@ -118,7 +123,8 @@ final class CodexProvider: Provider {
                     online: age < 3600 * 6,       // 6h 内碰过 = 会话存在
                     thinking: age < hotWindow,    // 2 分钟内还在写 = 正在跑
                     unreadDM: 0,
-                    detail: "\(sid.prefix(12))… · \(Int(age))s 前活动"))
+                    detail: "\(sid.prefix(12))… · \(Int(age))s 前活动",
+                    actionURL: nil, actionCommand: nil))
             }
         }
         out.sort { $0.name < $1.name }
@@ -167,6 +173,7 @@ final class HermesProvider: Provider {
             var lastTitle: String?
             var lastActivity: Double = 0
             var lastMsgCount = 0
+            var lastSessionId = ""
             if sqlite3_prepare_v2(dbp, """
                 SELECT count(*), MAX(last_activity_at) FROM sessions
                 WHERE ended_at IS NULL AND archived = 0 AND hidden = 0
@@ -181,31 +188,40 @@ final class HermesProvider: Provider {
                 if sqlite3_step(stmt) == SQLITE_ROW { leaseCount = Int(sqlite3_column_int64(stmt, 0)) }
             }
             sqlite3_finalize(stmt)
-            // 最近活动会话的 title(展示用)
+            // 最近活动会话的 title + activity description(直接回答"在干嘛")
+            var lastDesc = ""
+            var lastCwd = ""
             if sqlite3_prepare_v2(dbp, """
-                SELECT title, last_activity_at, message_count FROM sessions
+                SELECT title, last_activity_at, message_count, last_activity_description, cwd, id
+                FROM sessions
                 WHERE ended_at IS NULL AND archived = 0 AND hidden = 0 AND last_activity_at IS NOT NULL
                 ORDER BY last_activity_at DESC LIMIT 1
                 """, -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW {
                 if let t = sqlite3_column_text(stmt, 0) { lastTitle = String(cString: t) }
                 lastActivity = sqlite3_column_double(stmt, 1)
                 lastMsgCount = Int(sqlite3_column_int64(stmt, 2))
+                if let x = sqlite3_column_text(stmt, 3) { lastDesc = String(cString: x) }
+                if let x = sqlite3_column_text(stmt, 4) { lastCwd = String(cString: x) }
+                if let x = sqlite3_column_text(stmt, 5) { lastSessionId = String(cString: x) }
             }
             sqlite3_finalize(stmt)
 
             let online = leaseCount > 0 || (lastActivity > 0 && now - lastActivity < 1800)
             let ageMin = lastActivity > 0 ? Int((now - lastActivity) / 60) : -1
+            // detail: title · activity描述(思考中优先展示在干嘛) · 年龄
             var detail = ""
-            if let t = lastTitle, !t.isEmpty { detail += "\(t.prefix(28)) · " }
+            if !lastDesc.isEmpty { detail += "\(lastDesc) · " }
+            else if let t = lastTitle, !t.isEmpty { detail += "\(t.prefix(24)) · " }
             if ageMin >= 0 { detail += ageMin < 1 ? "刚刚" : "\(ageMin)m 前" }
-            if leaseCount > 0 { detail += " · \(leaseCount) turn" }
-            if !detail.isEmpty { detail += " · " }
-            detail += "\(active) 会话\(lastMsgCount > 0 ? "/\(lastMsgCount)msg" : "")"
+            if leaseCount == 0 && detail.isEmpty { detail = "\(active) 会话" }
+            // 点击: 跳到该会话的工作目录(resume 需要交互式终端,先给最稳的定位)
+            let cmd = lastCwd.isEmpty ? nil : "cd \(shellEscape(lastCwd))"
             out.append(AgentSnapshot(
                 source: name, name: d, team: "hermes", color: "#3b82f6",
                 online: online, thinking: leaseCount > 0,
                 unreadDM: 0,
-                detail: detail))
+                detail: detail,
+                actionURL: nil, actionCommand: cmd))
         }
         return (agents: out, error: nil)
     }
@@ -226,7 +242,8 @@ final class VirtualOfficeProvider: Provider {
         let agents = lastSeats.map { s in
             AgentSnapshot(source: name, name: s.name, team: s.team, color: s.color,
                           online: s.online, thinking: s.thinking, unreadDM: s.unreadDM,
-                          detail: s.team)
+                          detail: s.team,
+                          actionURL: SettingsStore.officeURL, actionCommand: nil)
         }
         return (agents: agents, error: lastError)
     }
@@ -247,4 +264,9 @@ final class VirtualOfficeProvider: Provider {
             }
         }.resume()
     }
+}
+
+
+func shellEscape(_ s: String) -> String {
+    "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
 }
