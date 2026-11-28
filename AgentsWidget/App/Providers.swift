@@ -158,25 +158,54 @@ final class HermesProvider: Provider {
             var dbp: OpaquePointer?
             guard sqlite3_open_v2(db, &dbp, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let dbp else { continue }
             defer { sqlite3_close(dbp) }
-            // 1) 活跃会话数
-            var active = 0
             var stmt: OpaquePointer?
-            if sqlite3_prepare_v2(dbp, "SELECT count(*) FROM sessions WHERE ended_at IS NULL", -1, &stmt, nil) == SQLITE_OK,
-               sqlite3_step(stmt) == SQLITE_ROW { active = Int(sqlite3_column_int64(stmt, 0)) }
-            sqlite3_finalize(stmt)
-            // 2) 未过期思考租约
-            var thinkingLeases = 0
-            if sqlite3_prepare_v2(dbp, "SELECT count(*) FROM session_turn_leases WHERE expires_at > ?", -1, &stmt, nil) == SQLITE_OK {
-                sqlite3_bind_double(stmt, 1, now)
-                if sqlite3_step(stmt) == SQLITE_ROW { thinkingLeases = Int(sqlite3_column_int64(stmt, 0)) }
+
+            // 活跃会话聚合: 最近活动的会话给 title/时间(僵尸治理——纯 open session 不算在线)
+            // online = 有未过期租约 或 最近 30 分钟内有活动
+            var active = 0
+            var leaseCount = 0
+            var lastTitle: String?
+            var lastActivity: Double = 0
+            var lastMsgCount = 0
+            if sqlite3_prepare_v2(dbp, """
+                SELECT count(*), MAX(last_activity_at) FROM sessions
+                WHERE ended_at IS NULL AND archived = 0 AND hidden = 0
+                """, -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW {
+                active = Int(sqlite3_column_int64(stmt, 0))
+                lastActivity = sqlite3_column_double(stmt, 1)
             }
             sqlite3_finalize(stmt)
             guard active > 0 else { continue }
+            if sqlite3_prepare_v2(dbp, "SELECT count(*) FROM session_turn_leases WHERE expires_at > ?", -1, &stmt, nil) == SQLITE_OK {
+                sqlite3_bind_double(stmt, 1, now)
+                if sqlite3_step(stmt) == SQLITE_ROW { leaseCount = Int(sqlite3_column_int64(stmt, 0)) }
+            }
+            sqlite3_finalize(stmt)
+            // 最近活动会话的 title(展示用)
+            if sqlite3_prepare_v2(dbp, """
+                SELECT title, last_activity_at, message_count FROM sessions
+                WHERE ended_at IS NULL AND archived = 0 AND hidden = 0 AND last_activity_at IS NOT NULL
+                ORDER BY last_activity_at DESC LIMIT 1
+                """, -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW {
+                if let t = sqlite3_column_text(stmt, 0) { lastTitle = String(cString: t) }
+                lastActivity = sqlite3_column_double(stmt, 1)
+                lastMsgCount = Int(sqlite3_column_int64(stmt, 2))
+            }
+            sqlite3_finalize(stmt)
+
+            let online = leaseCount > 0 || (lastActivity > 0 && now - lastActivity < 1800)
+            let ageMin = lastActivity > 0 ? Int((now - lastActivity) / 60) : -1
+            var detail = ""
+            if let t = lastTitle, !t.isEmpty { detail += "\(t.prefix(28)) · " }
+            if ageMin >= 0 { detail += ageMin < 1 ? "刚刚" : "\(ageMin)m 前" }
+            if leaseCount > 0 { detail += " · \(leaseCount) turn" }
+            if !detail.isEmpty { detail += " · " }
+            detail += "\(active) 会话\(lastMsgCount > 0 ? "/\(lastMsgCount)msg" : "")"
             out.append(AgentSnapshot(
                 source: name, name: d, team: "hermes", color: "#3b82f6",
-                online: true, thinking: thinkingLeases > 0,
+                online: online, thinking: leaseCount > 0,
                 unreadDM: 0,
-                detail: "\(active) 会话" + (thinkingLeases > 0 ? " · \(thinkingLeases) turn 进行中" : "")))
+                detail: detail))
         }
         return (agents: out, error: nil)
     }

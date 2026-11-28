@@ -324,6 +324,18 @@ struct PopupView: View {
     @AppStorage("notifyThinkingEnd") private var notifyThinkingEnd = false
     @AppStorage("notifyPresence") private var notifyPresence = false
     @State private var showSettings = false
+    /// 默认 true: 打开面板时通常只关心谁在干活(31/37 hermes 僵尸不应淹没视野)
+    @AppStorage("activeOnly") private var activeOnly = true
+    /// 折叠状态按 team 记忆(存储为逗号串,轻量)
+    @AppStorage("collapsedTeams") private var collapsedTeamsRaw = ""
+    private var collapsedTeams: Set<String> {
+        get { Set(collapsedTeamsRaw.split(separator: "\u{1f}").map(String.init)) }
+    }
+    private func toggleCollapse(_ team: String) {
+        var s = collapsedTeams
+        if s.contains(team) { s.remove(team) } else { s.insert(team) }
+        collapsedTeamsRaw = s.joined(separator: "\u{1f}")
+    }
     @State private var endpointText: String = UserDefaults.standard.string(forKey: "endpoint")
         ?? SettingsStore.defaultEndpoint
     @State private var officeText: String = UserDefaults.standard.string(forKey: "officeURL")
@@ -333,14 +345,17 @@ struct PopupView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // 头部总览
-            HStack {
+            // 头部总览 + 只看活动
+            HStack(spacing: 8) {
                 Text(summaryText).font(.system(size: 12, weight: .semibold))
                 Spacer()
                 if !poller.connected {
                     Text("⚠️ \(poller.lastError ?? "离线")").font(.system(size: 10)).foregroundStyle(.red)
                         .lineLimit(1).truncationMode(.middle)
                 }
+                Text("只看活动").font(.system(size: 10)).foregroundStyle(.secondary)
+                Toggle("", isOn: $activeOnly).toggleStyle(.switch).controlSize(.mini)
+                    .labelsHidden()
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
 
@@ -350,14 +365,30 @@ struct PopupView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(groupedTeams, id: \.0) { team, teamAgents in
-                        HStack {
+                        // 分组头: 可折叠 + 活动计数
+                        HStack(spacing: 4) {
+                            Image(systemName: collapsedTeams.contains(team) ? "chevron.right" : "chevron.down")
+                                .font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
                             Text(team.uppercased()).font(.system(size: 9, weight: .bold))
                                 .foregroundStyle(.secondary).tracking(1)
-                            Divider().frame(maxWidth: .infinity)
-                        }.padding(.horizontal, 10).padding(.top, 6)
-                        ForEach(teamAgents) { agent in
-                            AgentRow(agent: agent) {
-                                NSWorkspace.shared.open(SettingsStore.officeURL)
+                            let busy = teamAgents.filter { $0.thinking || $0.unreadDM > 0 }.count
+                            if busy > 0 {
+                                Text("\(busy)").font(.system(size: 8, weight: .bold))
+                                    .foregroundStyle(.white).padding(.horizontal, 4).padding(.vertical, 1)
+                                    .background(Capsule().fill(.orange))
+                            }
+                            Spacer()
+                            Text("\(visibleAgents(teamAgents).count)/\(teamAgents.count)")
+                                .font(.system(size: 9)).foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 10).padding(.top, 6)
+                        .contentShape(Rectangle())
+                        .onTapGesture { toggleCollapse(team) }
+                        if !collapsedTeams.contains(team) {
+                            ForEach(visibleAgents(teamAgents)) { agent in
+                                AgentRow(agent: agent) {
+                                    NSWorkspace.shared.open(SettingsStore.officeURL)
+                                }
                             }
                         }
                     }
@@ -463,6 +494,12 @@ struct PopupView: View {
         let thinking = poller.agents.filter(\.thinking).count
         let unread = poller.agents.reduce(0) { $0 + $1.unreadDM }
         return "在线 \(online) · 思考中 \(thinking) · 未读 \(unread)"
+    }
+
+    /// activeOnly 模式: 只显示 思考中 或 有未读 的 agent
+    private func visibleAgents(_ all: [AgentSnapshot]) -> [AgentSnapshot] {
+        guard activeOnly else { return all }
+        return all.filter { $0.thinking || $0.unreadDM > 0 }
     }
 
     var groupedTeams: [(String, [AgentSnapshot])] {
