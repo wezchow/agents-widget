@@ -23,6 +23,9 @@ All local sources are **read-only**, and the HTTP contract carries counts only �
 - **"What are they doing" (v0.5)**: the hermes detail line surfaces the live session activity description — `terminal command running (355s elapsed)` / `receiving stream response` / `context compression in progress` — from the sessions table's `last_activity_description`
 - **Click-through actions** (v0.5, deepened in v0.8): Virtual Office rows open the web UI; hermes rows open Terminal, `cd` into the session's working directory and run `hermes chat --resume <sessionId>` — one click from "what is it doing" to watching the conversation live; claude-code rows run `claude --resume <sessionId>` (first click asks for Terminal Automation permission)
 - **Notification click-through** (v0.8): clicking a notification performs the same action as clicking the row — open the web UI, or jump into the agent's session in Terminal. Notifications also show while the panel is frontmost
+- **Test notification button** (v0.9): verify the whole notification pipeline on demand from Settings, instead of waiting for a real event
+- **Menu bar tooltip** (v0.9): hover the menu bar icon for a per-source summary (`hermes: 6 online, 4 working · claude-code: 2 online, 1 working`) without opening the panel
+- **Adaptive panel width** (v0.9): the panel sizes itself to the longest visible row (clamped 420–560pt) instead of a fixed width
 - **Active-only filter** (v0.4, on by default): hides idle and offline agents — when 31 of 37 local hermes profiles are stale, zombie rows must not drown the six that actually work
 - **Zombie governance** (v0.4): the hermes "online" definition tightened from "has an open session" to "activity within the last 30 minutes or holds a turn lease"
 - **Launch at login** (v0.2): one-click SMAppService registration once packaged as .app

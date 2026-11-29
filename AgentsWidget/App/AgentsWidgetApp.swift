@@ -548,6 +548,14 @@ struct PopupView: View {
                         Toggle("Notify: work started", isOn: $notifyThinkingStart).font(.system(size: 11))
                         Toggle("Notify: work finished", isOn: $notifyThinkingEnd).font(.system(size: 11))
                         Toggle("Notify: presence changes", isOn: $notifyPresence).font(.system(size: 11))
+                        HStack {
+                            Spacer()
+                            Button("Send test notification") {
+                                Notifier.shared.post(title: "📨 Test",
+                                    body: "If you can read this and click it, notifications work",
+                                    click: Notifier.ClickAction(url: SettingsStore.officeURL.absoluteString, command: nil))
+                            }.font(.system(size: 10))
+                        }
                         if SettingsStore.isBundled {
                             Divider()
                             Toggle("Launch at login", isOn: $launchOn).font(.system(size: 11))
@@ -576,7 +584,7 @@ struct PopupView: View {
             }
             .padding(8)
         }
-        .frame(width: 460)
+        .frame(minWidth: 420, idealWidth: panelIdealWidth, maxWidth: 560)
         .buttonStyle(.borderless)
     }
 
@@ -629,6 +637,13 @@ struct PopupView: View {
     private func visibleAgents(_ all: [AgentSnapshot]) -> [AgentSnapshot] {
         guard activeOnly else { return all }
         return all.filter { $0.thinking || $0.unreadDM > 0 }
+    }
+
+    /// Estimated panel width from the longest visible name+detail line,
+    /// clamped to a sane range (detail lines are middle-truncated beyond it)
+    var panelIdealWidth: CGFloat {
+        let longest = poller.agents.map { "\($0.name)  \($0.detail)" }.max(by: { $0.count < $1.count })?.count ?? 0
+        return CGFloat(min(max(420, 300 + longest * 6), 560))
     }
 
     var groupedTeams: [(String, [AgentSnapshot])] {
@@ -694,6 +709,17 @@ struct AgentsWidgetApp: App {
         Notifier.shared.bootstrap()
     }
 
+    /// Hover tooltip for the menu bar icon: per-source summary without opening the panel
+    var iconTooltip: String {
+        let bySource = Dictionary(grouping: poller.agents, by: \.source)
+        let lines = bySource.sorted { $0.key < $1.key }.map { source, list in
+            let working = list.filter { $0.thinking }.count
+            let online = list.filter { $0.online }.count
+            return "\(source): \(online) online, \(working) working"
+        }
+        return "Agents — " + lines.joined(separator: " · ")
+    }
+
     var body: some Scene {
         MenuBarExtra {
             PopupView(poller: poller)
@@ -701,6 +727,7 @@ struct AgentsWidgetApp: App {
             StatusBarIcon(state: poller.overall,
                          unread: poller.agents.reduce(0) { $0 + $1.unreadDM },
                          thinkingCount: poller.agents.filter(\.thinking).count)
+                .help(iconTooltip)
         }
         .menuBarExtraStyle(.window)
         .commands {
