@@ -506,7 +506,9 @@ struct PopupView: View {
     @State private var showSettings = false
     /// Defaults to true: when opening the panel you usually care about who is
     /// actually working (31/37 local hermes profiles are stale — don't drown them)
-    @AppStorage("activeOnly") private var activeOnly = true
+    /// Defaults to false: every open TUI/session stays visible — an idle agent you
+    /// left open is still "an agent I'm running". The filter remains a toggle.
+    @AppStorage("activeOnly") private var activeOnly = false
     /// Collapse state remembered per team (stored as a light joined string)
     @AppStorage("collapsedTeams") private var collapsedTeamsRaw = ""
     private var collapsedTeams: Set<String> {

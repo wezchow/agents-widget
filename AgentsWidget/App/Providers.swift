@@ -170,6 +170,78 @@ final class HermesProvider: Provider {
         self.profileNames = profileNames
     }
 
+    /// TUI processes alive right now, as profile names.
+    /// Discovery: sysctl KERN_PROC for tty-attached processes running from
+    /// ~/.hermes (hermes-agent runtime). Profile attribution via ONE batched
+    /// `lsof -Fn` call, two signals per process segment:
+    ///   1. fcwd inside ~/.hermes/profiles/<x>/ → x (strong)
+    ///   2. an open handle on ~/.hermes/profiles/<x>/logs/agent.log → x
+    ///      (each profile's log file is held open by its own TUI process —
+    ///      verified empirically; state.db handles are NOT reliable, the
+    ///      gateway shares them across profiles)
+    /// NOTE: PROC_PIDVNODEPATHINFO returns ENOMEM on this macOS build (SIP),
+    /// so lsof is the working cwd source.
+    static func liveTUIProfiles() -> Set<String> {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
+        var size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return [] }
+        let count = size / MemoryLayout<kinfo_proc>.size
+        var procs = [kinfo_proc](repeating: kinfo_proc(), count: count)
+        guard sysctl(&mib, 3, &procs, &size, nil, 0) == 0 else { return [] }
+        let home = NSHomeDirectory()
+        var pids: [Int32] = []
+        let realCount = size / MemoryLayout<kinfo_proc>.size
+        for i in 0..<realCount {
+            let kp = procs[i]
+            guard kp.kp_eproc.e_tdev > 0 else { continue }    // tty-attached (0/-1 = none)
+            let pid = kp.kp_proc.p_pid
+            var pathBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            guard proc_pidpath(pid, &pathBuf, UInt32(MAXPATHLEN)) > 0 else { continue }
+            guard String(cString: pathBuf).hasPrefix(home + "/.hermes/") else { continue }
+            pids.append(pid)
+        }
+        guard !pids.isEmpty else { return [] }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+        proc.arguments = ["-p", pids.map(String.init).joined(separator: ","), "-Fn", "-w"]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        do { try proc.run() } catch { return [] }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0 else { return [] }
+        let out = String(data: data, encoding: .utf8) ?? ""
+        let prefix = home + "/.hermes/profiles/"
+        var result = Set<String>()
+        var nextIsCwd = false   // the n-line right after fcwd is that process's cwd
+        for lineRaw in out.split(separator: "\n") {
+            let line = String(lineRaw)
+            if line.hasPrefix("p") { nextIsCwd = false; continue }
+            if line.hasPrefix("fcwd") { nextIsCwd = true; continue }
+            guard line.hasPrefix("n") else { continue }
+            let path = String(line.dropFirst())
+            if nextIsCwd {
+                nextIsCwd = false
+                // signal 1: cwd is exactly ~/.hermes/profiles/<x>[...]
+                if path.hasPrefix(prefix) {
+                    let rest = String(path.dropFirst(prefix.count))
+                    let name = String(rest.split(separator: "/")[0])
+                    if !name.isEmpty { result.insert(name) }
+                }
+                continue
+            }
+            // signal 2 (any other open file): own profile's agent.log
+            if path.hasPrefix(prefix) {
+                let rest = String(path.dropFirst(prefix.count))
+                if rest.hasSuffix("/logs/agent.log") {
+                    result.insert(String(rest.split(separator: "/")[0]))
+                }
+            }
+        }
+        return result
+    }
+
     func snapshot() -> (agents: [AgentSnapshot], error: String?) {
         let fm = FileManager.default
         guard let dirs = try? fm.contentsOfDirectory(atPath: profilesRoot) else {
@@ -177,13 +249,19 @@ final class HermesProvider: Provider {
         }
         var out: [AgentSnapshot] = []
         let now = Date().timeIntervalSince1970
+        let liveTUIs = Self.liveTUIProfiles()
         for d in dirs.sorted() {
             if let allow = profileNames, !allow.contains(d) { continue }
             let db = profilesRoot + "/" + d + "/state.db"
+            let dbExists = fm.fileExists(atPath: db)
             // Performance: skip state.db files untouched for 5 minutes (any session
             // write updates the file). Opening all 37 profile DBs every round cost
             // 17% CPU peaks; with the filter the cost is negligible.
-            if let attrs = try? fm.attributesOfItem(atPath: db),
+            // EXCEPTION: a TUI can sit open-idle for hours without touching its db —
+            // those must stay visible (an open TUI is an open agent).
+            let tuiOpen = liveTUIs.contains(d)
+            if !tuiOpen, dbExists,
+               let attrs = try? fm.attributesOfItem(atPath: db),
                let mtime = attrs[.modificationDate] as? Date,
                Date().timeIntervalSince(mtime) > 300 { continue }
             var dbp: OpaquePointer?
@@ -207,7 +285,7 @@ final class HermesProvider: Provider {
                 lastActivity = sqlite3_column_double(stmt, 1)
             }
             sqlite3_finalize(stmt)
-            guard active > 0 else { continue }
+            guard active > 0 || tuiOpen else { continue }
             if sqlite3_prepare_v2(dbp, "SELECT count(*) FROM session_turn_leases WHERE expires_at > ?", -1, &stmt, nil) == SQLITE_OK {
                 sqlite3_bind_double(stmt, 1, now)
                 if sqlite3_step(stmt) == SQLITE_ROW { leaseCount = Int(sqlite3_column_int64(stmt, 0)) }
@@ -231,7 +309,8 @@ final class HermesProvider: Provider {
             }
             sqlite3_finalize(stmt)
 
-            let online = leaseCount > 0 || (lastActivity > 0 && now - lastActivity < 1800)
+            var online = leaseCount > 0 || (lastActivity > 0 && now - lastActivity < 1800)
+            if tuiOpen { online = true }   // an open TUI is an online agent, even idle
             // Amber ("needs you"): the turn ended very recently and nobody has
             // consumed the result — the agent finished and is waiting for a human.
             // Complements the green "done" state: green = something to read,
@@ -245,7 +324,9 @@ final class HermesProvider: Provider {
             if !lastDesc.isEmpty { detail += "\(lastDesc) · " }
             else if let t = lastTitle, !t.isEmpty { detail += "\(t.prefix(24)) · " }
             if ageMin >= 0 { detail += ageMin < 1 ? "just now" : "\(ageMin)m ago" }
-            if leaseCount == 0 && detail.isEmpty { detail = "\(active) sessions" }
+            if leaseCount == 0 && detail.isEmpty {
+                detail = tuiOpen ? "TUI open, idle" : "\(active) sessions"
+            }
             // Click: cd into the session's working directory and resume the
             // conversation — one click from "what is it doing" to "watch it live"
             var cmd: String? = nil

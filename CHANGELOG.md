@@ -4,6 +4,22 @@ All notable changes to this project are documented here.
 Versioning: 0.1.x patch increments during early development;
 minor/major bumps are reserved for real milestones.
 
+## [0.1.9] — 2026-11-29
+
+Open TUIs are visible agents — idle no longer hides them:
+
+- New TUI discovery for the Hermes source: sysctl KERN_PROC enumerates
+  tty-attached processes running from ~/.hermes; one batched `lsof -Fn`
+  attributes each to its profile via cwd or its own `logs/agent.log`
+  handle (state.db handles are NOT attributable — the gateway shares
+  them across profiles; PROC_PIDVNODEPATHINFO returns ENOMEM under SIP,
+  hence lsof)
+- An open TUI now counts as online even when its state.db has been idle
+  for hours (previously zombie-governance hid open-but-idle TUIs)
+- Detail line shows 'TUI open, idle' for that case
+- activeOnly defaults to false again: an idle agent you left open is
+  still 'an agent I'm running'; the filter stays available as a toggle
+
 ## [0.1.8] — 2026-11-29
 
 - Reverted the agents:<org> workspace classification from v0.1.6:
