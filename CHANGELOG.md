@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 Versioning: 0.1.x patch increments during early development;
 minor/major bumps are reserved for real milestones.
 
+## [0.1.5] — 2026-11-29
+
+Product-boundary fix: the HTTP source is opt-in, not default.
+
+- The custom HTTP source (Virtual Office-compatible compact contract) now
+  defaults OFF. The three local sources (Claude Code, Codex, Hermes) are
+  auto-discovered and default on — an external HTTP source presumes the
+  user runs a matching service and configures its endpoint, which is an
+  opt-in action
+- Settings label renamed to 'Custom HTTP source (compact)'; the footer
+  button is now the neutral 'Open Web UI' — Virtual Office is one
+  instance of the contract, not part of this project
+- README clarifies the source table and no longer links the separate
+  Virtual Office experiment
+
 ## [0.1.4] — 2026-11-29
 
 Iconography: replaced every emoji with SF Symbols (Apple's icon system,

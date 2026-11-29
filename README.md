@@ -9,7 +9,9 @@ A macOS menu bar app that shows, at a glance, what **every kind of** AI agent on
 | **Claude Code** | reads `~/.claude/sessions/*.json` (one file per session) | pid alive = online; `status=busy` = working |
 | **Codex** | scans `~/.codex/sessions/**/rollout-*.jsonl` (last 3 days) | file written within 2 minutes = working (mtime approximation, documented as such) |
 | **Hermes** | reads `~/.hermes/profiles/*/state.db` (SQLite, read-only; DBs untouched for 5 min are skipped) | activity in the last 30 min or a held lease = online; live `session_turn_leases` = working; detail line shows the activity description |
-| **Virtual Office** | HTTP `/api/state?compact=1` (async source, adapts any self-built monitoring service) | four states defined server-side |
+| **Custom HTTP** | any service exposing the `/api/state?compact=1` contract (off by default — enable it after configuring your endpoint) | four states defined server-side |
+
+The three local sources are discovered automatically and default **on**; the HTTP source defaults **off** because it presumes you run a matching service. One such service is Virtual Office (a separate 3D web visualization experiment, not part of this repo) — see `server/compact-endpoint.patch.md` to adapt your own service to the contract.
 
 All local sources are **read-only**, and the HTTP contract carries counts only — zero content-exposure surface. To plug in another agent runtime: implement the `Provider` protocol — a single `snapshot()` function (see `App/Providers.swift`).
 
@@ -21,7 +23,7 @@ All local sources are **read-only**, and the HTTP contract carries counts only �
 - **In-panel settings**: data source URLs and notification toggles are edited in the panel — no `defaults write` required
 - **Click-to-open panel**: agents grouped by team (collapsible, state remembered), sorted working > unread > idle > offline within each group; each row shows color · name · status · unread count · detail line
 - **"What are they doing" (v0.5)**: the hermes detail line surfaces the live session activity description — `terminal command running (355s elapsed)` / `receiving stream response` / `context compression in progress` — from the sessions table's `last_activity_description`
-- **Click-through actions** (v0.5, deepened in v0.8): Virtual Office rows open the web UI; hermes rows open Terminal, `cd` into the session's working directory and run `hermes chat --resume <sessionId>` — one click from "what is it doing" to watching the conversation live; claude-code rows run `claude --resume <sessionId>` (first click asks for Terminal Automation permission)
+- **Click-through actions** (v0.5, deepened in v0.8): HTTP-source rows open the web UI; hermes rows open Terminal, `cd` into the session's working directory and run `hermes chat --resume <sessionId>` — one click from "what is it doing" to watching the conversation live; claude-code rows run `claude --resume <sessionId>` (first click asks for Terminal Automation permission)
 - **Notification click-through** (v0.8): clicking a notification performs the same action as clicking the row — open the web UI, or jump into the agent's session in Terminal. Notifications also show while the panel is frontmost
 - **Test notification button** (v0.9): verify the whole notification pipeline on demand from Settings, instead of waiting for a real event
 - **Menu bar tooltip** (v0.9): hover the menu bar icon for a per-source summary (`hermes: 6 online, 4 working · claude-code: 2 online, 1 working`) without opening the panel

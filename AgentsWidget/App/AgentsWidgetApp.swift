@@ -249,7 +249,7 @@ final class SeatPoller: ObservableObject {
     private var firstPoll = true
 
     // Source toggles (bound to the settings panel)
-    var useVirtualOffice = true
+    var useVirtualOffice = false
     var useClaudeCode = true
     var useCodex = true
     var useHermes = true
@@ -491,7 +491,10 @@ struct StatusBarIcon: View {
 
 struct PopupView: View {
     @ObservedObject var poller: SeatPoller
-    @AppStorage("srcVirtualOffice") private var srcVirtualOffice = true
+    /// Off by default: an external HTTP source needs the user to have a matching
+    /// service and configure its endpoint. The three local sources are
+    /// discovered automatically, so they default on.
+    @AppStorage("srcVirtualOffice") private var srcVirtualOffice = false
     @AppStorage("srcClaudeCode") private var srcClaudeCode = true
     @AppStorage("srcCodex") private var srcCodex = true
     @AppStorage("srcHermes") private var srcHermes = true
@@ -597,7 +600,7 @@ struct PopupView: View {
                         }
                         Divider()
                         Text("Sources").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
-                        Toggle("Virtual Office (HTTP)", isOn: $srcVirtualOffice).font(.system(size: 11))
+                        Toggle("Custom HTTP source (compact)", isOn: $srcVirtualOffice).font(.system(size: 11))
                             .onChange(of: srcVirtualOffice) { _, on in poller.useVirtualOffice = on }
                         Toggle("Claude Code (local)", isOn: $srcClaudeCode).font(.system(size: 11))
                             .onChange(of: srcClaudeCode) { _, on in poller.useClaudeCode = on }
@@ -638,7 +641,7 @@ struct PopupView: View {
             Divider()
 
             HStack {
-                Button("Open Virtual Office") { NSWorkspace.shared.open(SettingsStore.officeURL) }
+                Button("Open Web UI") { NSWorkspace.shared.open(SettingsStore.officeURL) }
                 Spacer()
                 Button("v\(Self.appVersion)") {
                     NSWorkspace.shared.open(URL(string: "https://github.com/wezchow/agents-widget/releases")!)
@@ -738,7 +741,7 @@ struct AgentsWidgetApp: App {
         // only propagate on user interaction, so without this a restart silently
         // re-enables every source the user turned off.
         let d = UserDefaults.standard
-        p.useVirtualOffice = d.object(forKey: "srcVirtualOffice") as? Bool ?? true
+        p.useVirtualOffice = d.object(forKey: "srcVirtualOffice") as? Bool ?? false
         p.useClaudeCode = d.object(forKey: "srcClaudeCode") as? Bool ?? true
         p.useCodex = d.object(forKey: "srcCodex") as? Bool ?? true
         p.useHermes = d.object(forKey: "srcHermes") as? Bool ?? true
