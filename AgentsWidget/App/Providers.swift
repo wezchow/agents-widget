@@ -21,6 +21,9 @@ struct AgentSnapshot: Identifiable, Equatable {
     let online: Bool
     let thinking: Bool
     let unreadDM: Int
+    /// Codex Micro color semantics: amber — the agent is blocked waiting on a
+    /// human decision/input. Highest urgency, above "done".
+    var needsYou: Bool
     let detail: String      // one-line extra info (cwd / session id tail / activity)
     /// Click action: URL (opens in browser) or shell command (runs in Terminal); nil = none
     let actionURL: URL?
@@ -91,7 +94,7 @@ final class ClaudeCodeProvider: Provider {
             out.append(AgentSnapshot(
                 source: name, name: proj, team: "claude-code", color: "#d97706",
                 online: alive, thinking: alive && status == "busy",
-                unreadDM: 0,
+                unreadDM: 0, needsYou: false,
                 detail: status == "busy" ? "busy · \(ageMin)m" : (alive ? "idle · \(ageMin)m" : "process exited"),
                 actionURL: nil,
                 actionCommand: "cd \(shellEscape(cwd)) && claude --resume \(j["sessionId"] as? String ?? "")"))
@@ -141,7 +144,7 @@ final class CodexProvider: Provider {
                     source: name, name: String(sid.suffix(8)), team: "codex", color: "#10a37f",
                     online: age < 3600 * 6,       // touched within 6h = session exists
                     thinking: age < hotWindow,    // still writing within 2min = running
-                    unreadDM: 0,
+                    unreadDM: 0, needsYou: false,
                     detail: "\(sid.prefix(12))… · active \(Int(age))s ago",
                     actionURL: nil, actionCommand: nil))
             }
@@ -227,6 +230,13 @@ final class HermesProvider: Provider {
             sqlite3_finalize(stmt)
 
             let online = leaseCount > 0 || (lastActivity > 0 && now - lastActivity < 1800)
+            // Amber ("needs you"): the turn ended very recently and nobody has
+            // consumed the result — the agent finished and is waiting for a human.
+            // Complements the green "done" state: green = something to read,
+            // amber = a decision/input is expected.
+            let turnJustEnded = leaseCount == 0 && lastActivity > 0 && (now - lastActivity) < 60
+            let waitingWords = ["waiting", "requires input", "needs input", "asked", "question"]
+            let descSignalsWait = waitingWords.contains { lastDesc.lowercased().contains($0) }
             let ageMin = lastActivity > 0 ? Int((now - lastActivity) / 60) : -1
             // detail: activity description (preferred) or title, then age
             var detail = ""
@@ -246,7 +256,7 @@ final class HermesProvider: Provider {
             out.append(AgentSnapshot(
                 source: name, name: d, team: "hermes", color: "#3b82f6",
                 online: online, thinking: leaseCount > 0,
-                unreadDM: 0,
+                unreadDM: 0, needsYou: online && (turnJustEnded || descSignalsWait),
                 detail: detail,
                 actionURL: nil, actionCommand: cmd))
         }
@@ -269,7 +279,8 @@ final class VirtualOfficeProvider: Provider {
     func snapshot() -> (agents: [AgentSnapshot], error: String?) {
         let agents = lastSeats.map { s in
             AgentSnapshot(source: name, name: s.name, team: s.team, color: s.color,
-                          online: s.online, thinking: s.thinking, unreadDM: s.unreadDM,
+                          online: s.online, thinking: s.thinking,
+                          unreadDM: s.unreadDM, needsYou: false,
                           detail: s.team,
                           actionURL: SettingsStore.officeURL, actionCommand: nil)
         }

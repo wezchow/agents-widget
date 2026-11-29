@@ -26,6 +26,7 @@ struct StateResponse: Codable {
 /// access to its click action (notification click-through) and detail.
 struct TransitionEvent {
     enum Kind {
+        case needsYou
         case newDM(count: Int)
         case thinkingStart
         case thinkingEnd
@@ -40,11 +41,21 @@ struct TransitionEvent {
     }
 }
 
+/// Status color semantics follow the Codex Micro convention (the de-facto
+/// industry standard users have already been trained on):
+///   off    = no agent            💤
+///   white  = idle                (online, waiting)
+///   blue   = thinking/working    💭
+///   green  = done (unconsumed)   ✅ finished, waiting for you to look
+///   amber  = needs you           ⚠️ waiting on a human decision/input
+///   red    = error               ❌
 enum OverallState {
-    case allOffline    // 💤 everyone offline
-    case idle          // 🟢 online, nobody thinking
-    case thinking      // 💭 at least one agent working
-    case hasUnread     // 📨 unread DMs (highest priority)
+    case allOffline    // 💤 everyone offline (off)
+    case idle          // online, nobody thinking (white)
+    case thinking      // 💭 at least one agent working (blue)
+    case donePending   // ✅ someone finished, result not yet viewed (green)
+    case needsYou      // ⚠️ someone is waiting on you (amber) — highest urgency
+    case error         // ❌ a source is failing (red)
 }
 
 // MARK: - Settings store
@@ -336,6 +347,7 @@ final class SeatPoller: ObservableObject {
         if !firstPoll {
             for s in newAgents {
                 guard let p = prevById[s.id] else { continue }
+                if s.needsYou && !p.needsYou { events.append(TransitionEvent(kind: .needsYou, agent: s)) }
                 if s.unreadDM > p.unreadDM { events.append(TransitionEvent(kind: .newDM(count: s.unreadDM - p.unreadDM), agent: s)) }
                 if s.thinking && !p.thinking { events.append(TransitionEvent(kind: .thinkingStart, agent: s)) }
                 if !s.thinking && p.thinking { events.append(TransitionEvent(kind: .thinkingEnd, agent: s)) }
@@ -349,7 +361,9 @@ final class SeatPoller: ObservableObject {
     }
 
     var overall: OverallState {
-        if agents.contains(where: { $0.unreadDM > 0 }) { return .hasUnread }
+        if sourceErrors.values.contains(where: { !$0.isEmpty }) { return .error }
+        if agents.contains(where: { $0.needsYou }) { return .needsYou }
+        if agents.contains(where: { $0.unreadDM > 0 }) { return .donePending }
         if agents.contains(where: { $0.thinking }) { return .thinking }
         if agents.contains(where: { $0.online }) { return .idle }
         return .allOffline
@@ -379,13 +393,19 @@ struct AgentRow: View {
                 Text(agent.detail).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             .frame(width: 148, alignment: .leading)
-            if agent.unreadDM > 0 {
-                Text("📨 \(agent.unreadDM)").font(.system(size: 11, weight: .bold)).foregroundStyle(.orange)
+            if agent.needsYou {
+                // amber: waiting on you (Codex Micro semantics)
+                Text("needs you").font(.system(size: 11, weight: .bold)).foregroundStyle(.orange)
+            } else if agent.unreadDM > 0 {
+                // green: done, waiting for you to look
+                Text("✅ \(agent.unreadDM)").font(.system(size: 11, weight: .bold)).foregroundStyle(.green)
             } else if agent.thinking {
+                // blue: working
                 ThinkingDots().frame(width: 26)
-                Text("working").font(.system(size: 11)).foregroundStyle(.cyan)
+                Text("working").font(.system(size: 11)).foregroundStyle(.blue)
             } else if agent.online {
-                Text("idle").font(.system(size: 11)).foregroundStyle(.green)
+                // white: idle
+                Text("idle").font(.system(size: 11)).foregroundStyle(.white)
             } else {
                 Text("💤").font(.system(size: 11))
             }
@@ -422,27 +442,43 @@ struct StatusBarIcon: View {
 
     var body: some View {
         switch state {
-        case .allOffline: Text("💤")
-        case .idle:       Image(systemName: "circle.fill").font(.system(size: 9)).foregroundStyle(.green)
+        case .allOffline:
+            Text("💤")
+        case .idle:
+            // white: online, waiting
+            Image(systemName: "circle.fill").font(.system(size: 9)).foregroundStyle(.white)
         case .thinking:
+            // blue: working
             HStack(spacing: 0) {
                 Text("💭").font(.system(size: 13))
                     .offset(y: pulse ? -1.5 : 1)
                     .animation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true), value: pulse)
                     .onAppear { pulse = true }
                 if thinkingCount > 1 {
-                    Text("\(thinkingCount)").font(.system(size: 10, weight: .bold)).foregroundStyle(.cyan)
+                    Text("\(thinkingCount)").font(.system(size: 10, weight: .bold)).foregroundStyle(.blue)
                 }
             }
-        case .hasUnread:
-            Text("📨").font(.system(size: 13))
+        case .donePending:
+            // green: finished, waiting for you to look
+            Text("✅").font(.system(size: 13))
                 .overlay(alignment: .topTrailing) {
                     if unread > 0 {
                         Text("\(unread)").font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.white).padding(2).background(Circle().fill(.red))
+                            .foregroundStyle(.white).padding(2).background(Circle().fill(.green))
                             .offset(x: 8, y: -4)
                     }
                 }
+        case .needsYou:
+            // amber: someone is waiting on a human decision — top urgency
+            HStack(spacing: 1) {
+                Image(systemName: "exclamationmark.circle.fill").font(.system(size: 13)).foregroundStyle(.orange)
+                if thinkingCount > 1 {
+                    Text("\(thinkingCount)").font(.system(size: 10, weight: .bold)).foregroundStyle(.orange)
+                }
+            }
+        case .error:
+            // red: a source is failing
+            Image(systemName: "xmark.octagon.fill").font(.system(size: 13)).foregroundStyle(.red)
         }
     }
 }
@@ -506,7 +542,7 @@ struct PopupView: View {
                                 .font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
                             Text(team.uppercased()).font(.system(size: 9, weight: .bold))
                                 .foregroundStyle(.secondary).tracking(1)
-                            let busy = teamAgents.filter { $0.thinking || $0.unreadDM > 0 }.count
+                            let busy = teamAgents.filter { $0.thinking || $0.unreadDM > 0 || $0.needsYou }.count
                             if busy > 0 {
                                 Text("\(busy)").font(.system(size: 8, weight: .bold))
                                     .foregroundStyle(.white).padding(.horizontal, 4).padding(.vertical, 1)
@@ -641,24 +677,26 @@ struct PopupView: View {
         return "online \(online) · working \(thinking) · unread \(unread)"
     }
 
-    /// In-group ordering: thinking > unread > idle-online > offline
+    /// In-group ordering: needs-you > done > working > idle > offline
     private func sortedAgents(_ all: [AgentSnapshot]) -> [AgentSnapshot] {
         all.sorted { a, b in
             func rank(_ x: AgentSnapshot) -> Int {
-                if x.thinking { return 0 }
+                if x.needsYou { return 0 }
                 if x.unreadDM > 0 { return 1 }
-                if x.online { return 2 }
-                return 3
+                if x.thinking { return 2 }
+                if x.online { return 3 }
+                return 4
             }
             let (ra, rb) = (rank(a), rank(b))
             return ra == rb ? a.name < b.name : ra < rb
         }
     }
 
-    /// activeOnly mode: show only agents that are thinking or have unread
+    /// activeOnly mode: show only agents that need you, have something to read,
+    /// or are working
     private func visibleAgents(_ all: [AgentSnapshot]) -> [AgentSnapshot] {
         guard activeOnly else { return all }
-        return all.filter { $0.thinking || $0.unreadDM > 0 }
+        return all.filter { $0.thinking || $0.unreadDM > 0 || $0.needsYou }
     }
 
     static var appVersion: String {
@@ -702,6 +740,10 @@ struct AgentsWidgetApp: App {
             for e in events {
                 let click = e.clickAction
                 switch e.kind {
+                case .needsYou:
+                    // amber — always notify solo, regardless of thinking toggles
+                    agg.add(.init(icon: "⚠️", who: e.agent.name, what: "needs you",
+                                  weight: 0, click: click))
                 case .newDM(let n):
                     if d.object(forKey: "notifyDM") as? Bool ?? true {
                         agg.add(.init(icon: "📨", who: e.agent.name,

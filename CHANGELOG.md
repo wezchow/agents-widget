@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 Versioning: 0.1.x patch increments during early development;
 minor/major bumps are reserved for real milestones.
 
+## [0.1.3] — 2026-11-29
+
+Status color semantics aligned with the Codex Micro convention (off / white
+idle / blue working / green done / amber needs-you / red error):
+
+- New amber **needs-you** state: hermes agent finished its turn within the
+  last 60s (or its activity description signals waiting) — sorted first,
+  always notified solo, icon shows ⚠️
+- Done (green) now separated from unread: 'something to read' vs 'a decision
+  is expected'
+- Error (red) elevated to its own menu bar state when a source fails
+- Row rendering, group ordering, active-only filter, and notifications all
+  follow the new priority: needs-you > done > working > idle > offline
+
 ## [0.1.2] — 2026-11-29
 
 - Panel footer shows the running version; clicking it opens the releases
