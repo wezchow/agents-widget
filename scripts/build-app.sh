@@ -5,10 +5,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')
-if [ -z "$VERSION" ]; then
-  echo "error: no git tag found — tag a release first (git tag v0.1.x)" >&2
-  exit 1
+# CI checkouts are shallow and tagless — fetch tags first when possible,
+# fall back to 0.0.0-dev so smoke builds still pass
+if ! git rev-parse --git-dir >/dev/null 2>&1; then
+  VERSION="0.0.0-dev"
+else
+  git fetch --tags --quiet 2>/dev/null || true
+  VERSION=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')
+  if [ -z "$VERSION" ]; then
+    VERSION="0.0.0-dev"
+    echo "warning: no git tag found — using $VERSION (tag releases before shipping zips)" >&2
+  fi
 fi
 # Warn when HEAD is ahead of the tag (building unreleased changes)
 if [ "$(git rev-list "$VERSION"..HEAD --count 2>/dev/null || echo 0)" -gt 0 ]; then
