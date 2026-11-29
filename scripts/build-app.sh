@@ -1,9 +1,19 @@
 #!/bin/bash
 # Package AgentsWidget.app — release build + minimal bundle + ad-hoc signing
+# Version is derived from the latest git tag (v0.1.7 → 0.1.7) so a release
+# zip can never carry a stale hand-edited version again.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION=0.1.6
+VERSION=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')
+if [ -z "$VERSION" ]; then
+  echo "error: no git tag found — tag a release first (git tag v0.1.x)" >&2
+  exit 1
+fi
+# Warn when HEAD is ahead of the tag (building unreleased changes)
+if [ "$(git rev-list "$VERSION"..HEAD --count 2>/dev/null || echo 0)" -gt 0 ]; then
+  echo "warning: HEAD is ahead of tag v$VERSION — zip will contain unreleased commits" >&2
+fi
 swift build -c release
 
 APP=build/AgentsWidget.app
@@ -30,7 +40,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>$VERSION</string>
     <key>CFBundleVersion</key>
-    <string>7</string>
+    <string>$(git rev-list HEAD --count)</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSHighResolutionCapable</key>
