@@ -71,6 +71,24 @@ final class ClaudeCodeProvider: Provider {
         return abs(procStartSec - fileStartSec) < 5
     }
 
+    /// Classify a session by WHO it works for, not which CLI it runs.
+    /// A claude process spawned inside an agent workspace
+    /// (…/agents/<org>/<seat>/…) belongs to that seat, not to "claude-code".
+    /// Returns (team, displayName) — nil when it's a plain human session.
+    static func agentWorkspaceClassification(cwd: String) -> (team: String, name: String)? {
+        let home = NSHomeDirectory()
+        guard cwd.hasPrefix(home) else { return nil }
+        let rel = String(cwd.dropFirst(home.count + 1))
+        // …/agents/<org>/<seat>/<instance> or …/agents/<org>/<seat>
+        let parts = rel.split(separator: "/").map(String.init)
+        guard let agentsIdx = parts.firstIndex(of: "agents"),
+              parts.count >= agentsIdx + 3 else { return nil }
+        // …/<root>/agents/<org>/<seat>/<instance…>
+        let org = parts[agentsIdx + 1]        // e.g. virtual-office
+        let seat = parts[agentsIdx + 2]       // e.g. planner
+        return ("agents:" + org, seat)
+    }
+
     func snapshot() -> (agents: [AgentSnapshot], error: String?) {
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(atPath: dir) else {
@@ -83,6 +101,7 @@ final class ClaudeCodeProvider: Provider {
                   let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let pid = (j["pid"] as? NSNumber)?.intValue,
                   let cwd = j["cwd"] as? String else { continue }
+            let classification = Self.agentWorkspaceClassification(cwd: cwd)
             let startedMs = (j["startedAt"] as? NSNumber)?.int64Value ?? 0
             let started = startedMs
             // Liveness + pid-reuse guard: kill 0 only proves the pid exists;
@@ -91,11 +110,15 @@ final class ClaudeCodeProvider: Provider {
             let status = j["status"] as? String ?? "idle"
             let proj = URL(fileURLWithPath: cwd).lastPathComponent
             let ageMin = max(0, (Int64(Date().timeIntervalSince1970 * 1000) - started) / 60000)
+            let team = classification?.team ?? "claude-code"
+            let display = classification.map { "\($0.name) (claude)" } ?? proj
             out.append(AgentSnapshot(
-                source: name, name: proj, team: "claude-code", color: "#d97706",
+                source: name, name: display, team: team, color: "#d97706",
                 online: alive, thinking: alive && status == "busy",
-                unreadDM: 0, needsYou: false,
-                detail: status == "busy" ? "busy · \(ageMin)m" : (alive ? "idle · \(ageMin)m" : "process exited"),
+                unreadDM: 0, needsYou: alive && status == "waiting",
+                detail: status == "busy" ? "busy · \(ageMin)m"
+                      : status == "waiting" ? "waiting for input · \(ageMin)m"
+                      : (alive ? "idle · \(ageMin)m" : "process exited"),
                 actionURL: nil,
                 actionCommand: "cd \(shellEscape(cwd)) && claude --resume \(j["sessionId"] as? String ?? "")"))
         }

@@ -6,7 +6,7 @@ A macOS menu bar app that shows, at a glance, what **every kind of** AI agent on
 
 | Source | Mechanism | Status semantics |
 |---|---|---|
-| **Claude Code** | reads `~/.claude/sessions/*.json` (one file per session) | pid alive = online; `status=busy` = working |
+| **Claude Code** | reads `~/.claude/sessions/*.json` (one file per session) | pid alive = online; `status=busy` = working; `status=waiting` = needs you; sessions inside `…/agents/<org>/<seat>/` are classified as that seat, not as claude-code |
 | **Codex** | scans `~/.codex/sessions/**/rollout-*.jsonl` (last 3 days) | file written within 2 minutes = working (mtime approximation, documented as such) |
 | **Hermes** | reads `~/.hermes/profiles/*/state.db` (SQLite, read-only; DBs untouched for 5 min are skipped) | activity in the last 30 min or a held lease = online; live `session_turn_leases` = working; detail line shows the activity description |
 | **Custom HTTP** | any service exposing the `/api/state?compact=1` contract (off by default — enable it after configuring your endpoint) | four states defined server-side |

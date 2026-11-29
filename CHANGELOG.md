@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 Versioning: 0.1.x patch increments during early development;
 minor/major bumps are reserved for real milestones.
 
+## [0.1.6] — 2026-11-29
+
+Agent identity is WHO it works for, not which CLI it runs:
+
+- Claude Code sessions spawned inside an agent workspace
+  (…/agents/<org>/<seat>/…) are now classified under `agents:<org>` as
+  `<seat> (claude)` instead of the claude-code group — a seat's claude
+  instance showed up as a "stranger" under the wrong team
+- Claude Code `status=waiting` now maps to the amber needs-you state
+  (sessions.json exposes a real wait signal; previously assumed absent)
+
 ## [0.1.5] — 2026-11-29
 
 Product-boundary fix: the HTTP source is opt-in, not default.
