@@ -415,6 +415,7 @@ struct AgentRow: View {
             }
             Spacer(minLength: 4)
         }
+        .padding(.horizontal, 10)
         .padding(.vertical, 1)
         .contentShape(Rectangle())
         .onHover { h in

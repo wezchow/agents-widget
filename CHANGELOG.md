@@ -14,6 +14,19 @@ Agent identity is WHO it works for, not which CLI it runs:
   instance showed up as a "stranger" under the wrong team
 - Claude Code `status=waiting` now maps to the amber needs-you state
   (sessions.json exposes a real wait signal; previously assumed absent)
+- Agent rows got their missing horizontal padding — content sat flush
+  against the panel's left edge while group headers were inset 10pt
+
+## [0.1.5] — 2026-11-29
+
+Agent identity is WHO it works for, not which CLI it runs:
+
+- Claude Code sessions spawned inside an agent workspace
+  (…/agents/<org>/<seat>/…) are now classified under `agents:<org>` as
+  `<seat> (claude)` instead of the claude-code group — a seat's claude
+  instance showed up as a "stranger" under the wrong team
+- Claude Code `status=waiting` now maps to the amber needs-you state
+  (sessions.json exposes a real wait signal; previously assumed absent)
 
 ## [0.1.5] — 2026-11-29
 
