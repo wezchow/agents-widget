@@ -4,6 +4,18 @@ All notable changes to this project are documented here.
 Versioning: 0.1.x patch increments during early development;
 minor/major bumps are reserved for real milestones.
 
+## [0.1.10] — 2026-11-30
+
+- Panel enlarged to fit the roster: the scroll area grows with visible
+  rows (up to 720pt) and the width follows the longest row (up to 640pt)
+  — 24 open TUIs no longer sit behind a 7-row viewport
+- Panel metrics computed once per panel-open (onAppear), not per poll
+  tick — recomputing frame sizes from @Published data drove a DisplayList
+  update storm
+- TUI scan cached for 30s: the sysctl+lsof sweep costs ~50ms of subprocess
+  work; at the 2s poll cadence that averaged 12% CPU for data that changes
+  at human (terminal open/close) speed
+
 ## [0.1.9] — 2026-11-29
 
 Open TUIs are visible agents — idle no longer hides them:

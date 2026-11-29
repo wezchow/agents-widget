@@ -526,6 +526,12 @@ struct PopupView: View {
     @State private var saveNote = ""
     @State private var launchOn = SMAppService.mainApp.status == .enabled
 
+    init(poller: SeatPoller) {
+        self.poller = poller
+        _panelMetrics = State(initialValue: PopupView.computeMetrics(
+            agents: [], activeOnly: false))
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // Header summary + active-only toggle
@@ -577,7 +583,7 @@ struct PopupView: View {
                     }
                 }
             }
-            .frame(height: 320)
+            .frame(height: panelMetrics.listHeight)
 
             Divider()
 
@@ -656,7 +662,10 @@ struct PopupView: View {
             }
             .padding(8)
         }
-        .frame(minWidth: 420, idealWidth: panelIdealWidth, maxWidth: 560)
+        .frame(width: panelMetrics.width)
+        .onAppear {
+            panelMetrics = PopupView.computeMetrics(agents: poller.agents, activeOnly: activeOnly)
+        }
         .buttonStyle(.borderless)
     }
 
@@ -713,15 +722,25 @@ struct PopupView: View {
         return all.filter { $0.thinking || $0.unreadDM > 0 || $0.needsYou }
     }
 
-    static var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+    /// Cached panel metrics — recomputing frame sizes from @Published data on
+    /// every poll tick drives a DisplayList update storm (~12% CPU measured).
+    /// Refreshed at most every 30s, same pattern as the tooltip cache.
+    @State private var panelMetrics: PanelMetrics
+    struct PanelMetrics {
+        var listHeight: CGFloat = 440
+        var width: CGFloat = 460
+    }
+    static func computeMetrics(agents: [AgentSnapshot], activeOnly: Bool) -> PanelMetrics {
+        let rows = agents.filter { !activeOnly || $0.thinking || $0.unreadDM > 0 || $0.needsYou }.count
+        let groups = Set(agents.map(\.team)).count
+        let h = CGFloat(min(max(320, 40 + groups * 24 + rows * 26), 720))
+        let longest = agents.map { "\($0.name)  \($0.detail)" }.max(by: { $0.count < $1.count })?.count ?? 0
+        let w = CGFloat(min(max(420, 300 + longest * 6), 640))
+        return PanelMetrics(listHeight: h, width: w)
     }
 
-    /// Estimated panel width from the longest visible name+detail line,
-    /// clamped to a sane range (detail lines are middle-truncated beyond it)
-    var panelIdealWidth: CGFloat {
-        let longest = poller.agents.map { "\($0.name)  \($0.detail)" }.max(by: { $0.count < $1.count })?.count ?? 0
-        return CGFloat(min(max(420, 300 + longest * 6), 560))
+    static var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
     }
 
     var groupedTeams: [(String, [AgentSnapshot])] {

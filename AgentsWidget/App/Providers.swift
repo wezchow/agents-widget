@@ -181,7 +181,20 @@ final class HermesProvider: Provider {
     ///      gateway shares them across profiles)
     /// NOTE: PROC_PIDVNODEPATHINFO returns ENOMEM on this macOS build (SIP),
     /// so lsof is the working cwd source.
+    /// TUI set changes at human speed (opening/closing a terminal) — cache the
+    /// lsof-based scan for 30s instead of running it every 2s poll
+    /// (a full scan costs ~50ms of subprocess work ≈ 12% average CPU at 2s cadence).
+    private static var tuiCache: (at: Date, value: Set<String>)?
     static func liveTUIProfiles() -> Set<String> {
+        if let cache = tuiCache, Date().timeIntervalSince(cache.at) < 30 {
+            return cache.value
+        }
+        let value = liveTUIProfilesUncached()
+        tuiCache = (Date(), value)
+        return value
+    }
+
+    private static func liveTUIProfilesUncached() -> Set<String> {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
         var size = 0
         guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return [] }
