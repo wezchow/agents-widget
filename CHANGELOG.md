@@ -4,6 +4,22 @@ All notable changes to this project are documented here.
 Versioning: 0.1.x patch increments during early development;
 minor/major bumps are reserved for real milestones.
 
+## [0.1.8] — 2026-11-29
+
+- Reverted the agents:<org> workspace classification from v0.1.6:
+  Claude Code and Hermes are two independent agent harnesses — a claude
+  TUI session belongs to the claude-code group regardless of its working
+  directory. The waiting→needs-you mapping stays
+- Bundle version now derives from the latest git tag (the v0.1.7 zip
+  shipped a stale 0.1.6 Info.plist — hand-edited versions rot)
+- Agent row horizontal padding (from v0.1.7) is genuinely in this build
+
+## [0.1.7] — 2026-11-29
+
+(release asset was mis-versioned — superseded by 0.1.8)
+
+- Agent rows got their missing horizontal padding
+
 ## [0.1.6] — 2026-11-29
 
 Agent identity is WHO it works for, not which CLI it runs:
