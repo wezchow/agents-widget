@@ -4,6 +4,19 @@ All notable changes to this project are documented here.
 Versioning: 0.1.x patch increments during early development;
 minor/major bumps are reserved for real milestones.
 
+## [0.1.11] — 2026-11-30
+
+- Codex source filters test sandboxes: rollouts whose session cwd sits in
+  /tmp, /var/folders (temp), or swift-test pools are integration-test
+  artifacts, not user sessions — a security agent probing codex with fake
+  app-servers lit the panel up with phantom agents
+- Codex rows now show the workspace name (from session cwd) instead of a
+  bare session-uuid tail; detail includes the originator
+- Rollout metadata read uses the full first line (4096-byte truncation
+  broke JSON parsing on long session_meta records)
+- Codex source defaults off? No — kept on, but only 6h-window sessions
+  show, and sandbox ones never do
+
 ## [0.1.10] — 2026-11-30
 
 - Panel enlarged to fit the roster: the scroll area grows with visible

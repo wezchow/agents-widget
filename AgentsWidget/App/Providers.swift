@@ -112,6 +112,34 @@ final class ClaudeCodeProvider: Provider {
 /// Codex has no per-session status file; mtime heat is an approximation for
 /// "thinking" (documented as such, deliberately).
 final class CodexProvider: Provider {
+    /// Read a rollout's session_meta line for cwd/originator (first ~4KB suffice;
+    /// the meta record is the first line of the JSONL).
+    static func rolloutMeta(path: String) -> (cwd: String?, originator: String?) {
+        guard let h = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) else { return (nil, nil) }
+        defer { try? h.close() }
+        let head = (try? h.read(upToCount: 65536)) ?? Data()
+        guard let text = String(data: head, encoding: .utf8),
+              let firstLine = text.split(separator: "\n").first,
+              let obj = try? JSONSerialization.jsonObject(with: Data(firstLine.utf8)) as? [String: Any] else {
+            return (nil, nil)
+        }
+        let payload = (obj["payload"] as? [String: Any]) ?? obj
+        let cwd = payload["cwd"] as? String
+        let originator = payload["originator"] as? String
+        return (cwd, originator)
+    }
+
+    /// Test sandboxes: temp dirs and test-runner workspaces produce rollouts
+    /// that are not user sessions.
+    static func isTestSandbox(cwd: String?, originator: String?) -> Bool {
+        if let cwd {
+            if cwd.hasPrefix("/tmp/") || cwd.hasPrefix("/var/folders/") { return true }
+            if cwd.contains("Test") && cwd.contains("/001/") { return true }  // swift-test pools
+        }
+        return false
+    }
+
+
     let name = "codex"
     private let root: String
     private let hotWindow: TimeInterval   // mtime within hotWindow = thinking
@@ -140,14 +168,21 @@ final class CodexProvider: Provider {
                 let attrs = try? fm.attributesOfItem(atPath: p)
                 guard let mtime = (attrs?[.modificationDate] as? Date) else { continue }
                 let age = Date().timeIntervalSince(mtime)
+                // Session metadata: cwd lets us filter test sandboxes out —
+                // automated integration tests (e.g. a security agent probing
+                // codex with fake app-servers) produce rollouts that are NOT
+                // user sessions, but they lit up the panel as phantom agents.
+                let (cwd, originator) = Self.rolloutMeta(path: p)
+                if Self.isTestSandbox(cwd: cwd, originator: originator) { continue }
                 let sid = f.replacingOccurrences(of: "rollout-", with: "")
                     .replacingOccurrences(of: ".jsonl", with: "")
+                let title = cwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? String(sid.suffix(8))
                 out.append(AgentSnapshot(
-                    source: name, name: String(sid.suffix(8)), team: "codex", color: "#10a37f",
+                    source: name, name: title, team: "codex", color: "#10a37f",
                     online: age < 3600 * 6,       // touched within 6h = session exists
                     thinking: age < hotWindow,    // still writing within 2min = running
                     unreadDM: 0, needsYou: false,
-                    detail: "\(sid.prefix(12))… · active \(Int(age))s ago",
+                    detail: "\(sid.prefix(8))… · \(originator ?? "codex") · \(Int(age))s ago",
                     actionURL: nil, actionCommand: nil))
             }
         }
