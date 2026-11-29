@@ -68,6 +68,24 @@ enum SettingsStore {
 
 // MARK: - Notifier
 
+extension Notifier {
+    /// Tooltip text cached & refreshed at most every 30s — computing it on every
+    /// @Published tick kept SwiftUI's DisplayList hot (~20% CPU measured)
+    static var tooltipCache: String = "Agents"
+    private static var tooltipUpdatedAt: Date = .distantPast
+    static func refreshTooltip(from agents: [AgentSnapshot]) {
+        guard Date().timeIntervalSince(tooltipUpdatedAt) > 30 else { return }
+        tooltipUpdatedAt = Date()
+        let bySource = Dictionary(grouping: agents, by: \.source)
+        let lines = bySource.sorted { $0.key < $1.key }.map { source, list in
+            let working = list.filter { $0.thinking }.count
+            let online = list.filter { $0.online }.count
+            return "\(source): \(online) online, \(working) working"
+        }
+        tooltipCache = "Agents — " + lines.joined(separator: " · ")
+    }
+}
+
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifier()
     /// Lazy creation: UNUserNotificationCenter.current() throws
@@ -709,25 +727,15 @@ struct AgentsWidgetApp: App {
         Notifier.shared.bootstrap()
     }
 
-    /// Hover tooltip for the menu bar icon: per-source summary without opening the panel
-    var iconTooltip: String {
-        let bySource = Dictionary(grouping: poller.agents, by: \.source)
-        let lines = bySource.sorted { $0.key < $1.key }.map { source, list in
-            let working = list.filter { $0.thinking }.count
-            let online = list.filter { $0.online }.count
-            return "\(source): \(online) online, \(working) working"
-        }
-        return "Agents — " + lines.joined(separator: " · ")
-    }
-
     var body: some Scene {
-        MenuBarExtra {
+        Notifier.refreshTooltip(from: poller.agents)
+        return MenuBarExtra {
             PopupView(poller: poller)
         } label: {
             StatusBarIcon(state: poller.overall,
                          unread: poller.agents.reduce(0) { $0 + $1.unreadDM },
                          thinkingCount: poller.agents.filter(\.thinking).count)
-                .help(iconTooltip)
+                .help(Notifier.tooltipCache)
         }
         .menuBarExtraStyle(.window)
         .commands {
