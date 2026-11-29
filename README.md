@@ -15,7 +15,7 @@ All local sources are **read-only**, and the HTTP contract carries counts only �
 
 ## Features
 
-- **Six-state menu bar icon** (Codex Micro color semantics, v0.1.3): 💤 off (no agent) / ⚪ white (online, idle) / 💭 blue (working, pulsing with count) / ✅ green (done — something to read) / ⚠️ amber (**needs you** — an agent finished its turn and is waiting for a human; top urgency, always notified solo) / ❌ red (a source is failing)
+- **Six-state menu bar icon** (Codex Micro color semantics, v0.1.3; SF Symbols since v0.1.4 — no emoji in the UI): `powersleep` gray (off — no agent) / `circle` white (online, idle) / `brain` blue (working, pulsing with count) / `checkmark.circle.fill` green (done — something to read) / `exclamationmark.circle.fill` amber (**needs you** — an agent finished its turn and is waiting for a human; top urgency, always notified solo) / `xmark.octagon.fill` red (a source is failing)
 - **Transition notifications**: macOS notifications on agent state changes — new messages (on by default) / work started / work finished / presence changes (last three off by default, toggle in panel)
 - **Notification throttling & aggregation** (v0.6): events inside a 5-second window coalesce into one notice (`💭 3 agents started working: eva, planner, qa`); DMs always deliver solo; a 30-second quiet period after launch prevents the first snapshot from replaying as a notification flood. Measured motivation: 13 active agents produce 1400+ messages/hour — per-event notifications are unusable at that scale
 - **In-panel settings**: data source URLs and notification toggles are edited in the panel — no `defaults write` required
@@ -30,6 +30,7 @@ All local sources are **read-only**, and the HTTP contract carries counts only �
 - **Zombie governance** (v0.4): the hermes "online" definition tightened from "has an open session" to "activity within the last 30 minutes or holds a turn lease"
 - **Launch at login** (v0.2): one-click SMAppService registration once packaged as .app
 - **Offline indicator**: header shows a ⚠️ error when a source is unreachable
+- - Iconography: [SF Symbols](https://developer.apple.com/sf-symbols/) — Apple's icon system, licensed for use in apps on Apple platforms. No emoji, no third-party icon assets
 - Zero third-party dependencies — pure Swift + SwiftUI (macOS 14+)
 
 ## Screenshot

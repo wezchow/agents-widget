@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 Versioning: 0.1.x patch increments during early development;
 minor/major bumps are reserved for real milestones.
 
+## [0.1.4] — 2026-11-29
+
+Iconography: replaced every emoji with SF Symbols (Apple's icon system,
+licensed for apps on Apple platforms). No third-party icon assets:
+
+- Menu bar: powersleep / circle / brain / checkmark.circle.fill /
+  exclamationmark.circle.fill / xmark.octagon.fill
+- Rows: same set at small size, plus label-style error header
+- Notification titles are now plain text (agent name + plain-language
+  description); no emoji anywhere in the UI
+
 ## [0.1.3] — 2026-11-29
 
 Status color semantics aligned with the Codex Micro convention (off / white

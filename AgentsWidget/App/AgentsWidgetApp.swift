@@ -42,20 +42,22 @@ struct TransitionEvent {
 }
 
 /// Status color semantics follow the Codex Micro convention (the de-facto
-/// industry standard users have already been trained on):
-///   off    = no agent            💤
-///   white  = idle                (online, waiting)
-///   blue   = thinking/working    💭
-///   green  = done (unconsumed)   ✅ finished, waiting for you to look
-///   amber  = needs you           ⚠️ waiting on a human decision/input
-///   red    = error               ❌
+/// industry standard users have already been trained on).
+/// Icons: SF Symbols (Apple's icon system — licensed for use in apps on
+/// Apple platforms; no emoji anywhere in the UI).
+///   off    = no agent            powersleep, gray
+///   white  = idle                circle, white
+///   blue   = thinking/working    brain, blue (pulsing + count)
+///   green  = done (unconsumed)   checkmark.circle.fill + badge
+///   amber  = needs you           exclamationmark.circle.fill — top urgency
+///   red    = error               xmark.octagon.fill
 enum OverallState {
-    case allOffline    // 💤 everyone offline (off)
-    case idle          // online, nobody thinking (white)
-    case thinking      // 💭 at least one agent working (blue)
-    case donePending   // ✅ someone finished, result not yet viewed (green)
-    case needsYou      // ⚠️ someone is waiting on you (amber) — highest urgency
-    case error         // ❌ a source is failing (red)
+    case allOffline    // off — everyone offline
+    case idle          // white — online, nobody thinking
+    case thinking      // blue — at least one agent working
+    case donePending   // green — someone finished, result not yet viewed
+    case needsYou      // amber — someone is waiting on you — highest urgency
+    case error         // red — a source is failing
 }
 
 // MARK: - Settings store
@@ -174,11 +176,10 @@ func runInTerminal(_ cmd: String) {
 // MARK: - Notification throttling & aggregation
 
 /// Coalesce events inside a 5s window: a single event sends as-is; multiple
-/// merge into one notice ("💭 3 agents started: eva, planner, qa").
+/// merge into one notice ("3 agents started working: eva, planner, qa").
 /// Rationale: 13 active agents produce 1400+ messages/hour; per-event
 /// notifications would be an unusable flood.
 struct PendingNotice: Hashable {
-    let icon: String
     let who: String
     let what: String
     let weight: Int   // 0 = DM (important, always solo) 1 = work 2 = presence
@@ -212,7 +213,7 @@ final class NotifierAggregator {
         // DMs always deliver solo (most important, never merged)
         let dms = uniq.filter { $0.weight == 0 }
         for dm in dms {
-            Notifier.shared.post(title: "\(dm.icon) \(dm.who)", body: dm.what, click: dm.click)
+            Notifier.shared.post(title: dm.who, body: dm.what, click: dm.click)
         }
         let rest = uniq.filter { $0.weight > 0 }
         guard !rest.isEmpty else { return }
@@ -220,11 +221,11 @@ final class NotifierAggregator {
         let byKind = Dictionary(grouping: rest, by: \.what)
         for (what, group) in byKind {
             if group.count == 1, let only = group.first {
-                Notifier.shared.post(title: "\(only.icon) \(only.who)", body: what, click: only.click)
+                Notifier.shared.post(title: only.who, body: what, click: only.click)
             } else {
                 let names = group.prefix(4).map(\.who).joined(separator: ", ")
                 let more = group.count > 4 ? " +\(group.count - 4)" : ""
-                Notifier.shared.post(title: "\(group[0].icon) \(group.count) agents \(what)",
+                Notifier.shared.post(title: "\(group.count) agents \(what)",
                                      body: "\(names)\(more)")
             }
         }
@@ -394,20 +395,23 @@ struct AgentRow: View {
             }
             .frame(width: 148, alignment: .leading)
             if agent.needsYou {
-                // amber: waiting on you (Codex Micro semantics)
+                // amber: waiting on you
+                Image(systemName: "exclamationmark.circle").font(.system(size: 10)).foregroundStyle(.orange)
                 Text("needs you").font(.system(size: 11, weight: .bold)).foregroundStyle(.orange)
             } else if agent.unreadDM > 0 {
                 // green: done, waiting for you to look
-                Text("✅ \(agent.unreadDM)").font(.system(size: 11, weight: .bold)).foregroundStyle(.green)
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 10)).foregroundStyle(.green)
+                Text("\(agent.unreadDM)").font(.system(size: 11, weight: .bold)).foregroundStyle(.green)
             } else if agent.thinking {
                 // blue: working
                 ThinkingDots().frame(width: 26)
                 Text("working").font(.system(size: 11)).foregroundStyle(.blue)
             } else if agent.online {
                 // white: idle
-                Text("idle").font(.system(size: 11)).foregroundStyle(.white)
+                Image(systemName: "circle").font(.system(size: 8)).foregroundStyle(.white.opacity(0.7))
+                Text("idle").font(.system(size: 11)).foregroundStyle(.white.opacity(0.7))
             } else {
-                Text("💤").font(.system(size: 11))
+                Image(systemName: "powersleep").font(.system(size: 10)).foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
         }
@@ -443,14 +447,16 @@ struct StatusBarIcon: View {
     var body: some View {
         switch state {
         case .allOffline:
-            Text("💤")
+            // off — no agent
+            Image(systemName: "powersleep").font(.system(size: 12)).foregroundStyle(.secondary)
         case .idle:
-            // white: online, waiting
-            Image(systemName: "circle.fill").font(.system(size: 9)).foregroundStyle(.white)
+            // white — online, waiting
+            Image(systemName: "circle").font(.system(size: 10)).foregroundStyle(.white.opacity(0.85))
         case .thinking:
-            // blue: working
-            HStack(spacing: 0) {
-                Text("💭").font(.system(size: 13))
+            // blue — working (pulsing brain + count)
+            HStack(spacing: 1) {
+                Image(systemName: "brain").font(.system(size: 13))
+                    .foregroundStyle(.blue)
                     .offset(y: pulse ? -1.5 : 1)
                     .animation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true), value: pulse)
                     .onAppear { pulse = true }
@@ -459,8 +465,8 @@ struct StatusBarIcon: View {
                 }
             }
         case .donePending:
-            // green: finished, waiting for you to look
-            Text("✅").font(.system(size: 13))
+            // green — finished, waiting for you to look
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(.green)
                 .overlay(alignment: .topTrailing) {
                     if unread > 0 {
                         Text("\(unread)").font(.system(size: 8, weight: .bold))
@@ -469,16 +475,16 @@ struct StatusBarIcon: View {
                     }
                 }
         case .needsYou:
-            // amber: someone is waiting on a human decision — top urgency
+            // amber — someone is waiting on a human decision — top urgency
             HStack(spacing: 1) {
-                Image(systemName: "exclamationmark.circle.fill").font(.system(size: 13)).foregroundStyle(.orange)
+                Image(systemName: "exclamationmark.circle.fill").font(.system(size: 12)).foregroundStyle(.orange)
                 if thinkingCount > 1 {
                     Text("\(thinkingCount)").font(.system(size: 10, weight: .bold)).foregroundStyle(.orange)
                 }
             }
         case .error:
-            // red: a source is failing
-            Image(systemName: "xmark.octagon.fill").font(.system(size: 13)).foregroundStyle(.red)
+            // red — a source is failing
+            Image(systemName: "xmark.octagon.fill").font(.system(size: 12)).foregroundStyle(.red)
         }
     }
 }
@@ -521,7 +527,9 @@ struct PopupView: View {
                 Text(summaryText).font(.system(size: 12, weight: .semibold))
                 Spacer()
                 if !poller.connected {
-                    Text("⚠️ \(poller.lastError ?? "offline")").font(.system(size: 10)).foregroundStyle(.red)
+                    Label(poller.lastError ?? "offline", systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10)).foregroundStyle(.red)
+                        .lineLimit(1).truncationMode(.middle)
                         .lineLimit(1).truncationMode(.middle)
                 }
                 Text("active only").font(.system(size: 10)).foregroundStyle(.secondary)
@@ -605,7 +613,7 @@ struct PopupView: View {
                         HStack {
                             Spacer()
                             Button("Send test notification") {
-                                Notifier.shared.post(title: "📨 Test",
+                                Notifier.shared.post(title: "Test notification",
                                     body: "If you can read this and click it, notifications work",
                                     click: Notifier.ClickAction(url: SettingsStore.officeURL.absoluteString, command: nil))
                             }.font(.system(size: 10))
@@ -742,32 +750,32 @@ struct AgentsWidgetApp: App {
                 switch e.kind {
                 case .needsYou:
                     // amber — always notify solo, regardless of thinking toggles
-                    agg.add(.init(icon: "⚠️", who: e.agent.name, what: "needs you",
+                    agg.add(.init(who: e.agent.name, what: "needs you — waiting on a human",
                                   weight: 0, click: click))
                 case .newDM(let n):
                     if d.object(forKey: "notifyDM") as? Bool ?? true {
-                        agg.add(.init(icon: "📨", who: e.agent.name,
+                        agg.add(.init(who: e.agent.name,
                                       what: "\(n) new message\(n == 1 ? "" : "s")",
                                       weight: 0, click: click))
                     }
                 case .thinkingStart:
                     if d.object(forKey: "notifyThinkingStart") as? Bool ?? false {
-                        agg.add(.init(icon: "💭", who: e.agent.name, what: "started working",
+                        agg.add(.init(who: e.agent.name, what: "started working",
                                       weight: 1, click: click))
                     }
                 case .thinkingEnd:
                     if d.object(forKey: "notifyThinkingEnd") as? Bool ?? false {
-                        agg.add(.init(icon: "✅", who: e.agent.name, what: "finished",
+                        agg.add(.init(who: e.agent.name, what: "finished working",
                                       weight: 1, click: click))
                     }
                 case .cameOnline:
                     if d.object(forKey: "notifyPresence") as? Bool ?? false {
-                        agg.add(.init(icon: "🟢", who: e.agent.name, what: "came online",
+                        agg.add(.init(who: e.agent.name, what: "came online",
                                       weight: 2, click: click))
                     }
                 case .wentOffline:
                     if d.object(forKey: "notifyPresence") as? Bool ?? false {
-                        agg.add(.init(icon: "💤", who: e.agent.name, what: "went offline",
+                        agg.add(.init(who: e.agent.name, what: "went offline",
                                       weight: 2, click: click))
                     }
                 }
