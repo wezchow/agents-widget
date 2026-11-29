@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION=0.9.0
+VERSION=0.1.1
 swift build -c release
 
 APP=build/AgentsWidget.app
@@ -30,7 +30,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>$VERSION</string>
     <key>CFBundleVersion</key>
-    <string>10</string>
+    <string>2</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSHighResolutionCapable</key>

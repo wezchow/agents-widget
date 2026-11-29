@@ -1,0 +1,49 @@
+# Changelog
+
+All notable changes to this project are documented here.
+Versioning: 0.1.x patch increments during early development;
+minor/major bumps are reserved for real milestones.
+
+## [0.1.1] — 2026-11-29
+
+Polish, reliability, and packaging round.
+
+- Test notification button in Settings — verify the banner + click-through
+  pipeline on demand instead of waiting for a real agent event
+- Menu bar tooltip: per-source summary on hover (cached, refreshed at most
+  every 30s)
+- Adaptive panel width (clamped 420–560pt)
+- Notification click-through: clicking a notification performs the same
+  action as clicking the row; banners also show while the panel is frontmost
+- Hermes rows resume the live session on click (`cd <cwd> &&
+  hermes chat --resume <sessionId>`)
+- Performance: tooltip caching fixed a 20% sustained CPU regression
+  (DisplayList update storm), never shipped
+- Source toggles persist across restarts (seeded from UserDefaults at init)
+- Dead-code cleanup caught by the first CI cold build (unused closure,
+  write-only variables)
+- CI on push/PR: zero-warning builds, .app packaging checks, Info.plist
+  assertions, English-only policy
+- Repository fully English (code, comments, UI strings, docs)
+- README screenshot with clean mock data; build artifacts untracked
+
+## [0.1.0] — 2026-11-28
+
+Initial public release.
+
+- Four data sources: Claude Code (session files), Codex (rollout files),
+  Hermes (state.db read-only), Virtual Office (HTTP compact contract)
+- Four-state menu bar icon: all-asleep / online / working (pulsing, with
+  count) / unread (badge)
+- Transition notifications with throttling: 5s-window aggregation
+  ("💭 3 agents started: eva, planner, qa"), DMs always solo, 30s post-launch
+  quiet period
+- In-panel settings: endpoint URLs, per-source toggles, notification toggles,
+  launch-at-login (SMAppService)
+- Zombie governance: hermes "online" = recent activity or held lease, not
+  merely an open session; active-only filter defaults on
+- Activity descriptions: detail line shows what an agent is literally doing
+  (e.g. "terminal command running (355s elapsed)")
+- Click-through actions per source (web UI / Terminal / claude --resume)
+- Recursive chained polling (Timers stall in SPM MenuBarExtra — see README)
+- Zero third-party dependencies, macOS 14+
