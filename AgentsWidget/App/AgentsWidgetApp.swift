@@ -22,12 +22,22 @@ struct StateResponse: Codable {
     let ts: Double
 }
 
-enum SeatTransition {
-    case newDM(SeatSnapshot, Int)
-    case thinkingStart(SeatSnapshot)
-    case thinkingEnd(SeatSnapshot)
-    case cameOnline(SeatSnapshot)
-    case wentOffline(SeatSnapshot)
+/// A state transition, carrying the full agent snapshot so consumers keep
+/// access to its click action (notification click-through) and detail.
+struct TransitionEvent {
+    enum Kind {
+        case newDM(count: Int)
+        case thinkingStart
+        case thinkingEnd
+        case cameOnline
+        case wentOffline
+    }
+    let kind: Kind
+    let agent: AgentSnapshot
+
+    var clickAction: Notifier.ClickAction? {
+        Notifier.ClickAction(url: agent.actionURL?.absoluteString, command: agent.actionCommand)
+    }
 }
 
 enum OverallState {
@@ -58,7 +68,7 @@ enum SettingsStore {
 
 // MARK: - Notifier
 
-final class Notifier {
+final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifier()
     /// Lazy creation: UNUserNotificationCenter.current() throws
     /// NSInternalInconsistencyException in a bundle-less SPM process
@@ -74,20 +84,62 @@ final class Notifier {
         }
         let c = UNUserNotificationCenter.current()
         center = c
+        c.delegate = self
+        // Show notifications even while the menu bar app is frontmost
         c.requestAuthorization(options: [.alert, .sound]) { [weak self] granted, error in
             self?.authorized = granted
             if let error { print("[notify] auth error: \(error.localizedDescription)") }
         }
     }
 
-    func post(title: String, body: String) {
+    /// Click action carried by a notification: open a URL or run a command
+    struct ClickAction: Codable, Hashable {
+        let url: String?
+        let command: String?
+    }
+
+    func post(title: String, body: String, click: ClickAction? = nil) {
         guard authorized, let center else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
+        if let click, let data = try? JSONEncoder().encode(click) {
+            content.userInfo = ["action": data]
+        }
         center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
+
+    // MARK: UNUserNotificationCenterDelegate
+
+    /// Foreground delivery: still show the banner while the panel is open
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
+    }
+
+    /// Click → perform the agent action (Terminal / browser), same as a row click
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        if let data = response.notification.request.content.userInfo["action"] as? Data,
+           let action = try? JSONDecoder().decode(ClickAction.self, from: data) {
+            if let u = action.url, let url = URL(string: u) {
+                NSWorkspace.shared.open(url)
+            } else if let cmd = action.command {
+                runInTerminal(cmd)
+            }
+        }
+        completionHandler()
+    }
+}
+
+/// Run a shell command in a new Terminal window (AppleScript `do script`)
+func runInTerminal(_ cmd: String) {
+    let escaped = cmd.replacingOccurrences(of: "\"", with: "\\\"")
+    let apple = "tell application \"Terminal\" to do script \"\(escaped)\""
+    NSAppleScript(source: apple)?.executeAndReturnError(nil)
 }
 
 // MARK: - Notification throttling & aggregation
@@ -101,6 +153,7 @@ struct PendingNotice: Hashable {
     let who: String
     let what: String
     let weight: Int   // 0 = DM (important, always solo) 1 = work 2 = presence
+    let click: Notifier.ClickAction?   // carried through to notification click
 }
 
 final class NotifierAggregator {
@@ -130,7 +183,7 @@ final class NotifierAggregator {
         // DMs always deliver solo (most important, never merged)
         let dms = uniq.filter { $0.weight == 0 }
         for dm in dms {
-            Notifier.shared.post(title: "\(dm.icon) \(dm.who)", body: dm.what)
+            Notifier.shared.post(title: "\(dm.icon) \(dm.who)", body: dm.what, click: dm.click)
         }
         let rest = uniq.filter { $0.weight > 0 }
         guard !rest.isEmpty else { return }
@@ -138,7 +191,7 @@ final class NotifierAggregator {
         let byKind = Dictionary(grouping: rest, by: \.what)
         for (what, group) in byKind {
             if group.count == 1, let only = group.first {
-                Notifier.shared.post(title: "\(only.icon) \(only.who)", body: what)
+                Notifier.shared.post(title: "\(only.icon) \(only.who)", body: what, click: only.click)
             } else {
                 let names = group.prefix(4).map(\.who).joined(separator: ", ")
                 let more = group.count > 4 ? " +\(group.count - 4)" : ""
@@ -158,7 +211,7 @@ final class SeatPoller: ObservableObject {
     @Published var sourceErrors: [String: String] = [:]
 
     /// Transition callback (main thread) — the app side filters by user settings
-    var onTransitions: (([SeatTransition]) -> Void)?
+    var onTransitions: (([TransitionEvent]) -> Void)?
 
     private var stopped = false
     private(set) var endpoint: URL
@@ -259,17 +312,17 @@ final class SeatPoller: ObservableObject {
         }
     }
 
-    private func detectTransitions(_ newAgents: [AgentSnapshot]) -> [SeatTransition] {
-        var events: [SeatTransition] = []
+    private func detectTransitions(_ newAgents: [AgentSnapshot]) -> [TransitionEvent] {
+        var events: [TransitionEvent] = []
         let newById = Dictionary(uniqueKeysWithValues: newAgents.map { ($0.id, $0) })
         if !firstPoll {
             for s in newAgents {
                 guard let p = prevById[s.id] else { continue }
-                if s.unreadDM > p.unreadDM { events.append(.newDM(s.toSeat(), s.unreadDM - p.unreadDM)) }
-                if s.thinking && !p.thinking { events.append(.thinkingStart(s.toSeat())) }
-                if !s.thinking && p.thinking { events.append(.thinkingEnd(s.toSeat())) }
-                if s.online && !p.online { events.append(.cameOnline(s.toSeat())) }
-                if !s.online && p.online { events.append(.wentOffline(s.toSeat())) }
+                if s.unreadDM > p.unreadDM { events.append(TransitionEvent(kind: .newDM(count: s.unreadDM - p.unreadDM), agent: s)) }
+                if s.thinking && !p.thinking { events.append(TransitionEvent(kind: .thinkingStart, agent: s)) }
+                if !s.thinking && p.thinking { events.append(TransitionEvent(kind: .thinkingEnd, agent: s)) }
+                if s.online && !p.online { events.append(TransitionEvent(kind: .cameOnline, agent: s)) }
+                if !s.online && p.online { events.append(TransitionEvent(kind: .wentOffline, agent: s)) }
             }
         }
         firstPoll = false
@@ -292,9 +345,7 @@ func performAgentAction(_ agent: AgentSnapshot) {
     if let url = agent.actionURL {
         NSWorkspace.shared.open(url)
     } else if let cmd = agent.actionCommand {
-        let apple = "tell application \"Terminal\" to do script \"\(cmd.replacingOccurrences(of: "\"", with: "\\\\"))\""
-        let osa = NSAppleScript(source: apple)
-        osa?.executeAndReturnError(nil)
+        runInTerminal(cmd)
     }
 }
 
@@ -608,26 +659,33 @@ struct AgentsWidgetApp: App {
         let agg = NotifierAggregator()
         p.onTransitions = { events in
             for e in events {
-                switch e {
-                case .newDM(let s, let n):
+                let click = e.clickAction
+                switch e.kind {
+                case .newDM(let n):
                     if d.object(forKey: "notifyDM") as? Bool ?? true {
-                        agg.add(.init(icon: "📨", who: s.name, what: "\(n) new message\(n == 1 ? "" : "s")", weight: 0))
+                        agg.add(.init(icon: "📨", who: e.agent.name,
+                                      what: "\(n) new message\(n == 1 ? "" : "s")",
+                                      weight: 0, click: click))
                     }
-                case .thinkingStart(let s):
+                case .thinkingStart:
                     if d.object(forKey: "notifyThinkingStart") as? Bool ?? false {
-                        agg.add(.init(icon: "💭", who: s.name, what: "started working", weight: 1))
+                        agg.add(.init(icon: "💭", who: e.agent.name, what: "started working",
+                                      weight: 1, click: click))
                     }
-                case .thinkingEnd(let s):
+                case .thinkingEnd:
                     if d.object(forKey: "notifyThinkingEnd") as? Bool ?? false {
-                        agg.add(.init(icon: "✅", who: s.name, what: "finished", weight: 1))
+                        agg.add(.init(icon: "✅", who: e.agent.name, what: "finished",
+                                      weight: 1, click: click))
                     }
-                case .cameOnline(let s):
+                case .cameOnline:
                     if d.object(forKey: "notifyPresence") as? Bool ?? false {
-                        agg.add(.init(icon: "🟢", who: s.name, what: "came online", weight: 2))
+                        agg.add(.init(icon: "🟢", who: e.agent.name, what: "came online",
+                                      weight: 2, click: click))
                     }
-                case .wentOffline(let s):
+                case .wentOffline:
                     if d.object(forKey: "notifyPresence") as? Bool ?? false {
-                        agg.add(.init(icon: "💤", who: s.name, what: "went offline", weight: 2))
+                        agg.add(.init(icon: "💤", who: e.agent.name, what: "went offline",
+                                      weight: 2, click: click))
                     }
                 }
             }

@@ -193,6 +193,7 @@ final class HermesProvider: Provider {
             var leaseCount = 0
             var lastTitle: String?
             var lastActivity: Double = 0
+            var lastSessionId = ""
             if sqlite3_prepare_v2(dbp, """
                 SELECT count(*), MAX(last_activity_at) FROM sessions
                 WHERE ended_at IS NULL AND archived = 0 AND hidden = 0
@@ -212,7 +213,7 @@ final class HermesProvider: Provider {
             var lastDesc = ""
             var lastCwd = ""
             if sqlite3_prepare_v2(dbp, """
-                SELECT title, last_activity_at, message_count, last_activity_description, cwd, id
+                SELECT title, last_activity_at, last_activity_description, cwd, id
                 FROM sessions
                 WHERE ended_at IS NULL AND archived = 0 AND hidden = 0 AND last_activity_at IS NOT NULL
                 ORDER BY last_activity_at DESC LIMIT 1
@@ -221,6 +222,7 @@ final class HermesProvider: Provider {
                 lastActivity = sqlite3_column_double(stmt, 1)
                 if let x = sqlite3_column_text(stmt, 3) { lastDesc = String(cString: x) }
                 if let x = sqlite3_column_text(stmt, 4) { lastCwd = String(cString: x) }
+                if let x = sqlite3_column_text(stmt, 5) { lastSessionId = String(cString: x) }
             }
             sqlite3_finalize(stmt)
 
@@ -232,9 +234,15 @@ final class HermesProvider: Provider {
             else if let t = lastTitle, !t.isEmpty { detail += "\(t.prefix(24)) · " }
             if ageMin >= 0 { detail += ageMin < 1 ? "just now" : "\(ageMin)m ago" }
             if leaseCount == 0 && detail.isEmpty { detail = "\(active) sessions" }
-            // Click: jump to the session's working directory (resume needs an
-            // interactive terminal; a stable location jump is the safer default)
-            let cmd = lastCwd.isEmpty ? nil : "cd \(shellEscape(lastCwd))"
+            // Click: cd into the session's working directory and resume the
+            // conversation — one click from "what is it doing" to "watch it live"
+            var cmd: String? = nil
+            if !lastCwd.isEmpty {
+                cmd = "cd \(shellEscape(lastCwd))"
+                if !lastSessionId.isEmpty {
+                    cmd! += " && hermes chat --resume \(shellEscape(lastSessionId))"
+                }
+            }
             out.append(AgentSnapshot(
                 source: name, name: d, team: "hermes", color: "#3b82f6",
                 online: online, thinking: leaseCount > 0,
