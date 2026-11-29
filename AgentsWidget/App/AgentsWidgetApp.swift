@@ -596,6 +596,10 @@ struct PopupView: View {
             HStack {
                 Button("Open Virtual Office") { NSWorkspace.shared.open(SettingsStore.officeURL) }
                 Spacer()
+                Button("v\(Self.appVersion)") {
+                    NSWorkspace.shared.open(URL(string: "https://github.com/wezchow/agents-widget/releases")!)
+                }.foregroundStyle(.secondary)
+                Text("·").foregroundStyle(.secondary)
                 Button("Refresh Now") { poller.poll() }.keyboardShortcut("r")
                 Text("·").foregroundStyle(.secondary)
                 Button("Quit") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
@@ -655,6 +659,10 @@ struct PopupView: View {
     private func visibleAgents(_ all: [AgentSnapshot]) -> [AgentSnapshot] {
         guard activeOnly else { return all }
         return all.filter { $0.thinking || $0.unreadDM > 0 }
+    }
+
+    static var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
     }
 
     /// Estimated panel width from the longest visible name+detail line,

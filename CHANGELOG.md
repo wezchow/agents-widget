@@ -4,6 +4,11 @@ All notable changes to this project are documented here.
 Versioning: 0.1.x patch increments during early development;
 minor/major bumps are reserved for real milestones.
 
+## [0.1.2] — 2026-11-29
+
+- Panel footer shows the running version; clicking it opens the releases
+  page (self-serve upgrade path)
+
 ## [0.1.1] — 2026-11-29
 
 Polish, reliability, and packaging round.
