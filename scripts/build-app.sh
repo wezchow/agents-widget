@@ -11,7 +11,7 @@ if ! git rev-parse --git-dir >/dev/null 2>&1; then
   VERSION="0.0.0-dev"
 else
   git fetch --tags --quiet 2>/dev/null || true
-  VERSION=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')
+  VERSION=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//') || true
   if [ -z "$VERSION" ]; then
     VERSION="0.0.0-dev"
     echo "warning: no git tag found — using $VERSION (tag releases before shipping zips)" >&2
