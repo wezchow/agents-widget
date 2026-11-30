@@ -4,6 +4,26 @@ All notable changes to this project are documented here.
 Versioning: 0.1.x patch increments during early development;
 minor/major bumps are reserved for real milestones.
 
+## [0.1.19] — 2026-11-30
+
+Codex rows now show the amber "needs you" state. Until now codex was the
+only source without a waiting-on-you signal: a finished codex turn looked
+identical to an idle one, so the busiest source never lit the menu bar's
+highest-urgency color.
+
+- The provider reads the last turn-lifecycle event from the rollout tail
+  (256KB window, cached by file mtime so the 2s poll never re-reads idle
+  sessions): `task_complete` = the turn ended with the ball in your court
+  (amber + "waiting for you · Nm" in the detail line); `task_started` =
+  running; `turn_aborted` = you interrupted it, deliberately never amber
+- A `task_complete` also suppresses the mtime-heat "working" approximation
+  for that session — a turn that just finished no longer shows as running
+  for the remainder of the 2-minute heat window
+- Amber decays after 2 hours: an old finished task you have not touched is
+  idle, not urgent
+- Amber drives the existing machinery end-to-end: row badge, menu bar
+  icon, and the always-notify-solo transition notification
+
 ## [0.1.15] — 2026-11-30
 
 - Fixed a crash class where two agent rows sharing a display name killed the

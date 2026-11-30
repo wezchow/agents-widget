@@ -128,8 +128,10 @@ final class ClaudeCodeProvider: Provider {
 // MARK: - Codex (local rollout files)
 
 /// ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl — recent file updates = active process.
-/// Codex has no per-session status file; mtime heat is an approximation for
-/// "thinking" (documented as such, deliberately).
+/// Turn state comes from the rollout tail's last lifecycle event (v0.1.19):
+/// task_complete = waiting on you (amber), task_started = running,
+/// turn_aborted = user-interrupted (never amber). mtime heat remains the
+/// fallback for "thinking" when the tail has no lifecycle event.
 final class CodexProvider: Provider {
     /// Read a rollout's session_meta line for cwd/originator/session_id (the
     /// meta record is the first line of the JSONL; 64KB of head covers it).
@@ -178,14 +180,65 @@ final class CodexProvider: Provider {
         return false
     }
 
+    /// Last turn-lifecycle event in a rollout's tail. Codex appends one
+    /// event_msg per turn boundary; the LAST one in the file says where the
+    /// ball is:
+    ///   task_complete — the turn ended, ball in the user's court (amber)
+    ///   task_started  — a turn is running
+    ///   turn_aborted  — the user killed the turn (deliberately never amber:
+    ///                   they interrupted it, they already know)
+    /// nil = no lifecycle event in the tail window (e.g. one giant line) —
+    /// callers fall back to mtime heat only.
+    /// The tail only changes when the file changes, so results are cached by
+    /// (path, mtime): the poller runs every 2s and must not re-read megabyte
+    /// tails for idle sessions.
+    private static var turnCache: [String: (mtime: Date, state: String?)] = [:]
+
+    static func rolloutTurnState(path: String, mtime: Date) -> String? {
+        if let c = turnCache[path], c.mtime == mtime { return c.state }
+        let state = rolloutTurnStateUncached(path: path)
+        // Bound the cache cheaply: sessions leave the 3-day scan window at
+        // human speed, and stale entries are rebuilt on first sight anyway.
+        if turnCache.count > 128 { turnCache.removeAll() }
+        turnCache[path] = (mtime, state)
+        return state
+    }
+
+    private static func rolloutTurnStateUncached(path: String) -> String? {
+        guard let h = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) else { return nil }
+        defer { try? h.close() }
+        let size = (try? h.seekToEnd()) ?? 0
+        let window: UInt64 = 262144   // 256KB tail: covers every real rollout
+        let start = size > window ? size - window : 0
+        // seekToEnd() leaves the offset AT EOF — always seek back to the
+        // window start, including the start == 0 case (small files).
+        try? h.seek(toOffset: start)
+        guard let data = (try? h.read(upToCount: Int(min(window, size)))) ?? (try? h.readToEnd()),
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        var lines = text.split(separator: "\n")
+        if start > 0 { lines.removeFirst() }   // first line is partial — drop it
+        for line in lines.reversed() {
+            // A partially-written final line fails to parse — skip and keep
+            // scanning backwards for the last turn boundary.
+            guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  obj["type"] as? String == "event_msg",
+                  let t = (obj["payload"] as? [String: Any])?["type"] as? String,
+                  t == "task_started" || t == "task_complete" || t == "turn_aborted" else { continue }
+            return t
+        }
+        return nil
+    }
+
 
     let name = "codex"
     private let root: String
-    private let hotWindow: TimeInterval   // mtime within hotWindow = thinking
+    private let hotWindow: TimeInterval      // mtime within hotWindow = thinking
+    private let needsYouWindow: TimeInterval // task_complete older than this decays out of amber
 
-    init(root: String? = nil, hotWindow: TimeInterval = 120) {
+    init(root: String? = nil, hotWindow: TimeInterval = 120, needsYouWindow: TimeInterval = 2 * 3600) {
         self.root = root ?? NSHomeDirectory() + "/.codex/sessions"
         self.hotWindow = hotWindow
+        self.needsYouWindow = needsYouWindow
     }
 
     func snapshot() -> (agents: [AgentSnapshot], error: String?) {
@@ -213,6 +266,14 @@ final class CodexProvider: Provider {
                 // user sessions, but they lit up the panel as phantom agents.
                 let (cwd, originator, sessionId) = Self.rolloutMeta(path: p)
                 if Self.isTestSandbox(cwd: cwd, originator: originator) { continue }
+                // Where is the ball? The rollout's last turn-lifecycle event
+                // says: task_complete = the turn ended waiting on the user
+                // (amber), task_started = running, turn_aborted = the user
+                // killed it (never amber — they interrupted, they know).
+                // nil (giant line past the tail window) falls back to mtime
+                // heat, the pre-0.1.19 approximation.
+                let turnState = Self.rolloutTurnState(path: p, mtime: mtime)
+                let finished = turnState == "task_complete"
                 let title = cwd.map { URL(fileURLWithPath: $0).lastPathComponent }
                     ?? sessionId.map { String($0.prefix(8)) } ?? "codex"
                 // Click-through: resume the session in Terminal. `codex resume`
@@ -227,7 +288,12 @@ final class CodexProvider: Provider {
                 // prefix(8) is always a date ("2026-11-"), useless as an id.
                 var detail = originator ?? "codex"
                 if let sessionId { detail = "\(sessionId.prefix(8))… · " + detail }
-                detail += " · \(Int(age))s ago"
+                // Amber decays: a task that finished hours ago and was ignored
+                // is no longer "waiting on you" — it drops back to idle.
+                let waiting = finished && age < needsYouWindow
+                detail += waiting
+                    ? " · waiting for you · \(Int(age / 60))m"
+                    : " · \(Int(age))s ago"
                 // Identity: the rollout's session UUID, falling back to the
                 // rollout file name (timestamp + uuid — always unique). The
                 // display name (cwd tail) is NOT unique: several concurrent
@@ -237,8 +303,8 @@ final class CodexProvider: Provider {
                     id: name + ":" + sessionKey,
                     source: name, name: title, team: "codex", color: "#10a37f",
                     online: age < 3600 * 6,       // touched within 6h = session exists
-                    thinking: age < hotWindow,    // still writing within 2min = running
-                    unreadDM: 0, needsYou: false,
+                    thinking: age < hotWindow && !finished,  // mtime heat, unless the turn already completed
+                    unreadDM: 0, needsYou: waiting,
                     detail: detail,
                     actionURL: nil, actionCommand: cmd, focusTTY: nil,
                     sessionId: sessionId, workingDir: cwd))

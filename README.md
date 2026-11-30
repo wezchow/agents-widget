@@ -7,7 +7,7 @@ A macOS menu bar app that shows, at a glance, what **every kind of** AI agent on
 | Source | Mechanism | Status semantics |
 |---|---|---|
 | **Claude Code** | reads `~/.claude/sessions/*.json` (one file per session) | pid alive = online; `status=busy` = working; `status=waiting` = needs you |
-| **Codex** | scans `~/.codex/sessions/**/rollout-*.jsonl` (last 3 days) | file written within 2 minutes = working (mtime approximation, documented as such) |
+| **Codex** | scans `~/.codex/sessions/**/rollout-*.jsonl` (last 3 days) | last turn event in the rollout tail: `task_complete` = needs you (amber, decays after 2h), `task_started` = working, `turn_aborted` = never amber; mtime heat is the fallback |
 | **Hermes** | reads `~/.hermes/profiles/*/state.db` (SQLite, read-only) + live TUI discovery (tty-attached ~/.hermes processes, attributed via lsof) | activity in the last 30 min, a held lease, or an open TUI = online; live `session_turn_leases` = working; detail line shows the activity description |
 | **Custom HTTP** | any service exposing the `/api/state?compact=1` contract (off by default — enable it after configuring your endpoint) | four states defined server-side |
 
