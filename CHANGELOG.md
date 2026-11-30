@@ -24,6 +24,23 @@ Escape closes the panel. The top visible row is preselected on open, so
   it previously showed the working count, which read as "N agents need you"
   while actually meaning "N agents are working"
 
+## [0.1.29] — 2026-12-01
+
+Pixel-accuracy pass against the approved HTML mockup (vision-assisted
+diff), flat style — gloss removed:
+
+- Row cards: flat translucent fill, glossy top-seam gradient removed
+- Left status bar inset (was clipped by the rounded corner)
+- Keyboard-selection ring hidden until the user actually presses a
+  navigation key (the preselected top row showed a stuck ring)
+- Group header: duplicate orphan count removed; count capsule on a
+  neutral fill
+- Detail lines: embedded absolute paths collapsed to …/basename
+- Active-only toggle muted gray (was saturated green, pulling attention)
+- Panel height formula tightened — no dead void under short lists
+- Vision tooling fixed this round (auxiliary.vision.provider must be
+  "custom", not "openai_compatible" — root cause of the persistent 400s)
+
 ## [0.1.28] — 2026-12-01
 
 Visual identity v3 — hybrid of the two winning sketch directions

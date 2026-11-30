@@ -335,6 +335,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     /// must not silently disable navigation (caught by the E2E harness,
     /// where the popover window never becomes key).
     private func handleKey(_ event: NSEvent) -> NSEvent? {
+        PanelSelection.shared.hasUsedKeyboard = true
         guard popover.isShown,
               let w = popover.contentViewController?.view.window else { return event }
         if let key = NSApp.keyWindow, key !== w { return event }
@@ -477,6 +478,10 @@ final class StatusBarState: ObservableObject {
 final class PanelSelection: ObservableObject {
     static let shared = PanelSelection()
     @Published var selectedId: String?
+    /// True once the user has actually pressed a navigation key — the ring
+    /// stays hidden until then (a preselected top row with a stuck ring
+    /// read as a rendering bug)
+    var hasUsedKeyboard = false
     /// Visible rows in display order, fed by the panel on every data or
     /// layout change (poll tick, active-only toggle, team collapse, hide)
     private(set) var rowIds: [String] = []
@@ -935,11 +940,12 @@ struct AgentRow: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            // Status edge bar — the row's urgency reads from 2.5pt of color
-            RoundedRectangle(cornerRadius: 1.5)
+            // Status edge bar — inset so the rounded corner never clips it
+            RoundedRectangle(cornerRadius: 1.25)
                 .fill(rowStatusColor)
                 .frame(width: DS.edgeBarWidth)
-                .padding(.vertical, 2)
+                .padding(.vertical, 5)
+                .padding(.leading, 3)
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(agent.name)
@@ -947,8 +953,8 @@ struct AgentRow: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Text(agent.detail)
-                        .font(.system(size: DS.microSize, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Color(white: 0.52))
                         .lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 4)
@@ -959,22 +965,17 @@ struct AgentRow: View {
         }
         .frame(minHeight: DS.rowMinHeight)
         .background(
-            ZStack {
-                // glass card: subtle fill + top light seam (liquid-gloss)
-                RoundedRectangle(cornerRadius: DS.rowRadius)
-                    .fill(hovered ? Color.white.opacity(0.055)
+            // Flat style (per the HTML mock): plain translucent fill, no gloss
+            RoundedRectangle(cornerRadius: DS.rowRadius)
+                .fill(hovered ? Color.white.opacity(0.055)
                      : selected ? Color.white.opacity(0.045)
                      : Color.white.opacity(0.02))
-                RoundedRectangle(cornerRadius: DS.rowRadius)
-                    .fill(
-                        LinearGradient(colors: [.white.opacity(0.10), .clear],
-                                       startPoint: .top, endPoint: .init(x: 0.5, y: 0.35))
-                    )
-                RoundedRectangle(cornerRadius: DS.rowRadius)
-                    .strokeBorder(selected ? DS.working.opacity(0.6)
-                                  : hovered ? Color.white.opacity(0.14) : Color.clear,
-                                  lineWidth: 1)
-            }
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.rowRadius)
+                .strokeBorder(selected ? DS.working.opacity(0.6)
+                              : hovered ? Color.white.opacity(0.11) : Color.clear,
+                              lineWidth: 1)
         )
         .contentShape(Rectangle())
         .onHover { h in
@@ -1222,7 +1223,10 @@ struct PopupView: View {
                         .lineLimit(1).truncationMode(.middle)
                 }
                 Text("active only").font(.system(size: 10)).foregroundStyle(.secondary)
-                Toggle("", isOn: $activeOnly).toggleStyle(.switch).controlSize(.mini)
+                Toggle("", isOn: $activeOnly)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .tint(Color(red: 0.42, green: 0.42, blue: 0.47))
                     .labelsHidden()
             }
             .padding(.horizontal, DS.panelPadding).padding(.vertical, 8)
@@ -1237,7 +1241,7 @@ struct PopupView: View {
                             groupHeader(team: team, teamAgents: teamAgents)
                             if !collapsedTeams.contains(team) {
                                 ForEach(sortedAgents(visibleAgents(teamAgents))) { agent in
-                                    AgentRow(agent: agent, selected: selection.selectedId == agent.id) {
+                                    AgentRow(agent: agent, selected: selection.hasUsedKeyboard && selection.selectedId == agent.id) {
                                         poller.poll()
                                         // Hidden rows change the visible list without changing the
                                         // snapshot — keep the keyboard roster in sync here too
@@ -1330,7 +1334,7 @@ struct PopupView: View {
     static func computeMetrics(agents: [AgentSnapshot], activeOnly: Bool) -> PanelMetrics {
         let rows = agents.filter { !activeOnly || $0.thinking || $0.unreadDM > 0 || $0.needsYou }.count
         let groups = Set(agents.map(\.team)).count
-        let h = CGFloat(min(max(300, 40 + groups * 26 + rows * 30), 660))
+        let h = CGFloat(min(max(280, 44 + groups * 24 + rows * 42), 620))
         let longest = agents.map { "\($0.name)  \($0.detail)" }.max(by: { $0.count < $1.count })?.count ?? 0
         let w = CGFloat(min(max(420, 300 + longest * 6), 640))
         return PanelMetrics(listHeight: h, width: w)
@@ -1360,10 +1364,9 @@ struct PopupView: View {
     @ViewBuilder private func groupHeader(team: String, teamAgents: [AgentSnapshot]) -> some View {
         let accent = DS.groupColors[team] ?? .secondary
         let visible = visibleAgents(teamAgents)
-        let total = teamAgents.filter { !HiddenAgents.contains($0.id) }.count
-        HStack(spacing: 6) {
+        HStack(spacing: 7) {
             Image(systemName: collapsedTeams.contains(team) ? "chevron.right" : "chevron.down")
-                .font(.system(size: 7, weight: .bold)).foregroundStyle(.secondary)
+                .font(.system(size: 7, weight: .bold)).foregroundStyle(.tertiary)
             Text(team.uppercased())
                 .font(.system(size: DS.microSize, weight: .heavy))
                 .foregroundStyle(accent).tracking(1.4)
@@ -1371,10 +1374,7 @@ struct PopupView: View {
                 .font(.system(size: DS.microSize, weight: .bold, design: .rounded))
                 .foregroundStyle(accent)
                 .padding(.horizontal, 6).padding(.vertical, 1.5)
-                .background(Capsule().fill(accent.opacity(0.16)))
-            Spacer()
-            Text("\(total)")
-                .font(.system(size: DS.microSize, design: .rounded)).foregroundStyle(.tertiary)
+                .background(Capsule().fill(Color.white.opacity(0.05)))
         }
         .padding(.horizontal, DS.panelPadding).padding(.top, 10)
         .contentShape(Rectangle())

@@ -519,8 +519,19 @@ final class HermesProvider: Provider {
             let ageMin = lastActivity > 0 ? Int((now - lastActivity) / 60) : -1
             // detail: activity description (preferred) or title, then age
             var detail = ""
-            if !lastDesc.isEmpty { detail += "\(lastDesc) · " }
-            else if let t = lastTitle, !t.isEmpty { detail += "\(t.prefix(24)) · " }
+            // Compact detail: activity descriptions often embed absolute paths —
+            // shorten to basename segments to keep one clean line
+            func compact(_ s: String) -> String {
+                var out = s
+                // collapse /abs/path/.../leaf → …/leaf
+                if let r = try? NSRegularExpression(pattern: #"(/[^/ ]+){2,}/([^/ ]+)"#) {
+                    out = r.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out),
+                                                      withTemplate: "…/$2")
+                }
+                return out
+            }
+            if !lastDesc.isEmpty { detail += "\(compact(lastDesc)) · " }
+            else if let t = lastTitle, !t.isEmpty { detail += "\(compact(String(t.prefix(36)))) · " }
             if ageMin >= 0 { detail += ageMin < 1 ? "just now" : "\(ageMin)m ago" }
             if leaseCount == 0 && detail.isEmpty {
                 detail = tuiOpen ? "TUI open, idle" : "\(active) sessions"
