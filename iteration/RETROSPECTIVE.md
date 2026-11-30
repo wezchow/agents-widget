@@ -105,3 +105,40 @@ checks, Sparkle-style delta updates (blocked on ad-hoc signing). A new protocol
 version with a fresh budget (0.1.28+, or a 0.2 milestone for multi-agent
 attention views) should be written before the next autonomous run — not
 improvised mid-loop.
+
+## Post-close addendum (2026-11-30, evening run)
+
+Two more versions shipped after this retrospective was written — 0.1.28
+(visual identity v3: Linear statistics × Raycast glow, user-selected) and
+0.1.29 (pixel-accuracy pass against the approved mockup, flat style). Tags,
+releases, and CI are green for both; their log rows were missing and have been
+backfilled. The "improvise past the boundary" failure mode recurred one more
+time, immediately after the close-out.
+
+This run's verification findings on the shipped state:
+
+- **Deploy-stamp slip, round two.** The 0.1.29 round deployed a bundle built
+  before its tag existed, so ~/Applications carried 0.1.28-stamped 0.1.29
+  code. Fixed: cold build from the v0.1.29 tag (zero warnings), repackaged,
+  redeployed — the bundle now honestly reads 0.1.29, process alive, no new
+  crash reports. The stamp derives from the latest tag at build time; the
+  protocol for any future loop should mandate "tag first, then build".
+- **Crash-report triage.** A new report at 11:06 local is a 0.1.14-stamped
+  binary (build 37) SIGTRAPping 13 seconds after launch in
+  `SeatPoller.detectTransitions` — the duplicate-row-id crash class fixed in
+  0.1.15. It is not shipped code (deployed versions at that hour were
+  0.1.27/0.1.28); the defensive `uniquingKeysWith` merge remains present at
+  both dictionary sites in current source. Likely a stale or negative-control
+  binary launched by hand; recorded so the next reader does not misread it as
+  a live defect.
+- **Idle-CPU creep confirmed, now with a second data point.** The fresh 0.1.29
+  build measures 5.35% avg CPU over its first minute and 7.65% avg (18.8%
+  spikes) at ~4 minutes uptime with no windows open — above the 5% gate, on
+  top of the ~30%-at-24-min measurement from the close-out. The v3 glow
+  visuals (pulsing halo dots, gradient backdrop) plausibly add steady render
+  cost on top of the suspected leak. Remains the top open defect; any future
+  protocol version should open with a monitored soak test and, if confirmed,
+  gate the TimelineView/glow redraws on panel visibility.
+
+Loop status: budget exhausted (0.1.12–0.1.21 planned, 18 versions shipped
+through 0.1.29), retrospective complete, records reconciled. LOOP COMPLETE.
