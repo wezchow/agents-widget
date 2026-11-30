@@ -24,6 +24,20 @@ Escape closes the panel. The top visible row is preselected on open, so
   it previously showed the working count, which read as "N agents need you"
   while actually meaning "N agents are working"
 
+## [0.2.0] — 2026-12-01
+
+First minor bump — the attention-first redesign series is complete and
+stable. New in this version:
+
+- Pin to Top: right-click any agent to pin it — pinned agents get their
+  own leading group (white accent), a pin marker on the row, and stay
+  visible even under the active-only filter. For rosters where a handful
+  of agents matter most (planner/verify running dozens of events a day)
+- Backlog from the needs-collection round (deferred by user decision):
+  usage quotas (not applicable — API usage, not subscription), in-panel
+  approvals (no current need), file-tracking sidebar (next version
+  candidate)
+
 ## [0.1.29.1] — 2026-12-01
 
 Layout breathing pass (user direction):

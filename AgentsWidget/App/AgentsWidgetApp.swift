@@ -85,6 +85,7 @@ enum DS {
 
     // Group header metadata
     static let groupColors: [String: Color] = [
+        "Pinned": Color.white.opacity(0.92),
         "Needs You": needsYou, "Done": done, "Working": working,
         "Online": idle, "Offline": offline,
     ]
@@ -948,10 +949,17 @@ struct AgentRow: View {
                 .padding(.leading, 3)
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(agent.name)
-                        .font(.system(size: DS.bodySize, weight: agent.needsYou ? .bold : .medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        if PinnedAgents.contains(agent.id) {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 7))
+                                .foregroundStyle(.tertiary)
+                        }
+                        Text(agent.name)
+                            .font(.system(size: DS.bodySize, weight: agent.needsYou ? .bold : .medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                    }
                     Text(agent.detail)
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(Color(white: 0.52))
@@ -1015,6 +1023,13 @@ struct AgentRow: View {
             }
             Divider()
             Button {
+                PinnedAgents.toggle(agent.id)
+                onSettingsChanged()
+            } label: {
+                Label(PinnedAgents.contains(agent.id) ? "Unpin" : "Pin to Top",
+                      systemImage: PinnedAgents.contains(agent.id) ? "pin.slash" : "pin")
+            }
+            Button {
                 HiddenAgents.toggle(agent.id)
                 onSettingsChanged()
             } label: {
@@ -1051,6 +1066,19 @@ struct AgentRow: View {
         if agent.thinking { return DS.working }
         if agent.online { return DS.idle }
         return DS.offline.opacity(0.6)
+    }
+}
+
+/// Pinned-agent roster persisted in UserDefaults (right-click → Pin).
+/// Pinned agents always sort to the top of the panel regardless of state.
+enum PinnedAgents {
+    static func contains(_ id: String) -> Bool {
+        Set(UserDefaults.standard.string(forKey: "pinnedAgents")?.split(separator: "\u{1f}").map(String.init) ?? []).contains(id)
+    }
+    static func toggle(_ id: String) {
+        var s = Set(UserDefaults.standard.string(forKey: "pinnedAgents")?.split(separator: "\u{1f}").map(String.init) ?? [])
+        if s.contains(id) { s.remove(id) } else { s.insert(id) }
+        UserDefaults.standard.set(s.joined(separator: "\u{1f}"), forKey: "pinnedAgents")
     }
 }
 
@@ -1334,7 +1362,8 @@ struct PopupView: View {
     /// or are working. Hidden agents (right-click → Hide) never show.
     private func visibleAgents(_ all: [AgentSnapshot]) -> [AgentSnapshot] {
         all.filter { !HiddenAgents.contains($0.id) }
-           .filter { !activeOnly || $0.thinking || $0.unreadDM > 0 || $0.needsYou }
+           .filter { !activeOnly || $0.thinking || $0.unreadDM > 0 || $0.needsYou
+                      || PinnedAgents.contains($0.id) }
     }
 
     /// Cached panel metrics — recomputing frame sizes from @Published data on
@@ -1400,11 +1429,12 @@ struct PopupView: View {
     /// source. Source remains visible in each row's color dot.
     var groupedTeams: [(String, [AgentSnapshot])] {
         let groups: [(String, (AgentSnapshot) -> Bool)] = [
-            ("Needs You", { $0.needsYou }),
-            ("Done", { !$0.needsYou && $0.unreadDM > 0 }),
-            ("Working", { !$0.needsYou && $0.unreadDM == 0 && $0.thinking }),
-            ("Online", { !$0.needsYou && $0.unreadDM == 0 && !$0.thinking && $0.online }),
-            ("Offline", { !$0.online }),
+            ("Pinned", { PinnedAgents.contains($0.id) }),
+            ("Needs You", { !PinnedAgents.contains($0.id) && $0.needsYou }),
+            ("Done", { !PinnedAgents.contains($0.id) && !$0.needsYou && $0.unreadDM > 0 }),
+            ("Working", { !PinnedAgents.contains($0.id) && !$0.needsYou && $0.unreadDM == 0 && $0.thinking }),
+            ("Online", { !PinnedAgents.contains($0.id) && !$0.needsYou && $0.unreadDM == 0 && !$0.thinking && $0.online }),
+            ("Offline", { !PinnedAgents.contains($0.id) && !$0.online }),
         ]
         return groups.compactMap { name, pred in
             let members = sortedAgents(visibleAgents(poller.agents.filter(pred)))
