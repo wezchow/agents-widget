@@ -24,6 +24,18 @@ Escape closes the panel. The top visible row is preselected on open, so
   it previously showed the working count, which read as "N agents need you"
   while actually meaning "N agents are working"
 
+## [0.1.25] — 2026-11-30
+
+Animation + indicator fixes (user report):
+
+- "Dots running back and forth" fixed: the old .animation(value: phase)
+  form restarts from scratch on every row rebuild — and the roster
+  rebuilds every poll tick (2s). ThinkingDots and the menu-bar brain
+  now use stateless TimelineView (sine-driven), immune to rebuilds
+- Indicator single-track: the per-row source color dot removed — the
+  status edge bar is the one color signal (source info rides in the
+  detail line); two competing indicators read as noise
+
 ## [0.1.24] — 2026-11-30
 
 Visual-generation upgrade ("Command Center" design language):

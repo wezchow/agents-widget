@@ -445,8 +445,8 @@ struct StatusBarRoot: View {
                     .font(.system(size: 12)).foregroundStyle(.green)
                 Text("\(done)").font(.system(size: 10, weight: .bold)).foregroundStyle(.green)
             } else if working > 0 {
-                Image(systemName: "brain").font(.system(size: 12)).foregroundStyle(.blue)
-                Text("\(working)").font(.system(size: 10, weight: .bold)).foregroundStyle(.blue)
+                PulsingBrain()
+                Text("\(working)").font(.system(size: 10, weight: .bold)).foregroundStyle(DS.working)
             } else if poller.agents.contains(where: { $0.online }) {
                 Image(systemName: "circle").font(.system(size: 10)).foregroundStyle(.white.opacity(0.85))
             } else {
@@ -935,9 +935,7 @@ struct AgentRow: View {
                 .fill(rowStatusColor)
                 .frame(width: DS.edgeBarWidth)
                 .padding(.vertical, 2)
-            HStack(spacing: 8) {
-                Circle().fill(Color(hex: agent.color) ?? .accentColor)
-                    .frame(width: 6, height: 6)
+            HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(agent.name)
                         .font(.system(size: DS.bodySize, weight: agent.needsYou ? .bold : .medium))
@@ -1056,17 +1054,35 @@ enum HiddenAgents {
     }
 }
 
-struct ThinkingDots: View {
-    @State private var phase = false
+/// Menu-bar brain icon with a gentle sine pulse — stateless TimelineView,
+/// immune to view rebuilds
+struct PulsingBrain: View {
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(0..<3, id: \.self) { i in
-                Circle().fill(.cyan).frame(width: 4, height: 4)
-                    .offset(y: phase ? -3 : 1)
-                    .animation(.easeInOut(duration: 0.5).repeatForever().delay(Double(i) * 0.15), value: phase)
+        TimelineView(.animation(minimumInterval: 0.08)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            Image(systemName: "brain")
+                .font(.system(size: 12))
+                .foregroundStyle(DS.working)
+                .opacity(0.65 + 0.35 * CGFloat((sin(t * 2.2) + 1) / 2))
+        }
+    }
+}
+
+/// Animated ellipsis driven by TimelineView — stateless, so row rebuilds
+/// (every poll tick) cannot restart or desync the animation. The old
+/// .animation(value:) form re-animated from scratch on each rebuild,
+/// making the dots visibly jump around.
+struct ThinkingDots: View {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.05)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 2) {
+                ForEach(0..<3, id: \.self) { i in
+                    Circle().fill(DS.working).frame(width: 3.5, height: 3.5)
+                        .offset(y: CGFloat(sin(t * 4.5 + Double(i) * 0.9)) * 1.8)
+                }
             }
         }
-        .onAppear { phase = true }
     }
 }
 
