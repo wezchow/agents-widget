@@ -24,6 +24,12 @@ minor/major bumps are reserved for real milestones.
 
 ## [0.1.15] — 2026-11-30
 
+- Agent rows identified by session, not display name — two agents with
+  the same workspace name no longer crash the panel (duplicate
+  SwiftUI ForEach id). Found and fixed by the iteration loop
+
+## [0.1.16] — 2026-11-30
+
 - Right-click context menu on every agent row:
   - Focus Terminal (when a live TUI exists)
   - Resume in New Window (the old left-click fallback, explicit)
