@@ -4,6 +4,26 @@ All notable changes to this project are documented here.
 Versioning: 0.1.x patch increments during early development;
 minor/major bumps are reserved for real milestones.
 
+## [0.1.21] — 2026-11-30
+
+The panel is now fully keyboard-navigable — the interaction model's last
+mouse-only gap. Open the panel, and arrow keys walk the roster, Return jumps
+into the selected agent's terminal/web UI (same action as a row click), and
+Escape closes the panel. The top visible row is preselected on open, so
+"open panel, hit Return" always goes somewhere predictable.
+
+- Arrow keys walk the visible roster in display order; the selected row is
+  highlighted and auto-scrolled into view on long lists
+- Return / Enter performs the row's click action (focus live TUI, resume in
+  Terminal, or open the web UI); Escape closes the panel
+- The top visible row is preselected whenever the panel opens
+- Keys are routed through a local event monitor that only engages while the
+  panel is the key window: text fields being edited (endpoint settings) and
+  app shortcuts (Refresh r / Quit q) are never stolen
+- Fixed: the amber menu-bar badge now counts the agents WAITING on you —
+  it previously showed the working count, which read as "N agents need you"
+  while actually meaning "N agents are working"
+
 ## [0.1.20] — 2026-11-30
 
 - Fix: the status icon could vanish entirely. Its creation hung off a

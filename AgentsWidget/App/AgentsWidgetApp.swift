@@ -229,8 +229,9 @@ func focusTerminalTab(tty: String) -> Bool {
 final class StatusBarController: NSObject, NSPopoverDelegate {
     static let shared = StatusBarController()
     var statusItem: NSStatusItem!
-    private var popover: NSPopover!
+    var popover: NSPopover!
     private var eventMonitor: Any?
+    private var keyMonitor: Any?
 
     func setup() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -274,7 +275,59 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         else if let button = statusItem.button {
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
+            // Keyboard navigation (v0.1.21): arrows walk the roster, Return
+            // activates the selected row, Escape closes. A LOCAL NSEvent
+            // monitor is used because SwiftUI key focus is unreliable inside
+            // an NSPopover — this catches keys regardless of first responder.
+            if keyMonitor == nil {
+                keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+                    self?.handleKey(e) ?? e
+                }
+            }
+            // Preselect the top visible row so Return always goes somewhere
+            // predictable (needs-you rows already sort to the top of the
+            // first visible team). Cleared/implied selections refresh on show.
+            PanelSelection.shared.selectedId = PanelSelection.shared.rowIds.first
         }
+    }
+
+    /// Route keystrokes to the roster while the panel is open. Never steals
+    /// keys from another window of this app (e.g. Preferences) or from a
+    /// text field being edited (the endpoint editors in Settings). NB: the
+    /// popover need not be key itself — a focus race right after opening
+    /// must not silently disable navigation (caught by the E2E harness,
+    /// where the popover window never becomes key).
+    private func handleKey(_ event: NSEvent) -> NSEvent? {
+        guard popover.isShown,
+              let w = popover.contentViewController?.view.window else { return event }
+        if let key = NSApp.keyWindow, key !== w { return event }
+        if w.firstResponder is NSTextView { return event }
+        let mods = event.modifierFlags
+        if mods.contains(.command) || mods.contains(.option) || mods.contains(.control) {
+            return event   // shortcuts (Refresh r / Quit q) keep working
+        }
+        switch event.keyCode {
+        case 53:            // escape
+            popover.close()
+            return nil
+        case 126:           // up arrow
+            PanelSelection.shared.move(-1)
+            return nil
+        case 125:           // down arrow
+            PanelSelection.shared.move(1)
+            return nil
+        case 36, 76:        // return / keypad enter
+            if let agent = PanelSelection.shared.selectedAgent() {
+                performAgentAction(agent)
+            }
+            return nil
+        default:
+            return event
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil }
     }
 
     private func showMenu() {
@@ -313,7 +366,8 @@ struct StatusBarRoot: View {
     var body: some View {
         StatusBarIcon(state: poller.overall,
                      unread: poller.agents.reduce(0) { $0 + $1.unreadDM },
-                     thinkingCount: poller.agents.filter(\.thinking).count)
+                     thinkingCount: poller.agents.filter(\.thinking).count,
+                     needsYouCount: poller.agents.filter(\.needsYou).count)
             .padding(.horizontal, 2)
     }
 }
@@ -323,6 +377,45 @@ final class StatusBarState: ObservableObject {
     static let shared = StatusBarState()
     @Published var agents: [AgentSnapshot] = []
     @Published var overall: OverallState = .allOffline
+}
+
+/// Keyboard selection state for the roster panel (v0.1.21). The status-bar
+/// controller routes raw key events here (a local NSEvent monitor — SwiftUI
+/// focus is unreliable inside an NSPopover) and the panel renders the
+/// highlight from `selectedId`.
+final class PanelSelection: ObservableObject {
+    static let shared = PanelSelection()
+    @Published var selectedId: String?
+    /// Visible rows in display order, fed by the panel on every data or
+    /// layout change (poll tick, active-only toggle, team collapse, hide)
+    private(set) var rowIds: [String] = []
+    private var agentsById: [String: AgentSnapshot] = [:]
+
+    func update(rows: [AgentSnapshot]) {
+        rowIds = rows.map(\.id)
+        // Duplicate ids would be a provider bug; keep the first row (same
+        // defensive stance as the transition detector — degrade, don't trap)
+        agentsById = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        if let sel = selectedId, !rowIds.contains(sel) {
+            selectedId = rowIds.first
+        }
+    }
+
+    /// Move the selection by whole rows; the first press from nothing selects
+    /// the top (down) / bottom (up) row, and the ends clamp.
+    func move(_ delta: Int) {
+        guard !rowIds.isEmpty else { return }
+        if let sel = selectedId, let i = rowIds.firstIndex(of: sel) {
+            selectedId = rowIds[min(max(i + delta, 0), rowIds.count - 1)]
+        } else {
+            selectedId = delta >= 0 ? rowIds.first : rowIds.last
+        }
+    }
+
+    /// The agent under the selection (nil when nothing is selected)
+    func selectedAgent() -> AgentSnapshot? {
+        selectedId.flatMap { agentsById[$0] }
+    }
 }
 
 /// Standalone Preferences window (opened from the icon's right-click menu)
@@ -744,6 +837,7 @@ func performAgentAction(_ agent: AgentSnapshot) {
 
 struct AgentRow: View {
     let agent: AgentSnapshot
+    var selected: Bool = false
     var onSettingsChanged: () -> Void = {}
 
     var body: some View {
@@ -778,6 +872,12 @@ struct AgentRow: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 1)
+        .background(
+            // Keyboard-selection highlight (v0.1.21); also gives the mouse
+            // cursor feedback beyond the pointing-hand it had before
+            RoundedRectangle(cornerRadius: 5)
+                .fill(selected ? Color.accentColor.opacity(0.32) : Color.clear)
+        )
         .contentShape(Rectangle())
         .onHover { h in
             if h { NSCursor.pointingHand.push() } else { NSCursor.pop() }
@@ -855,6 +955,10 @@ struct StatusBarIcon: View {
     let state: OverallState
     let unread: Int
     var thinkingCount: Int = 0
+    /// Number of agents waiting on you — the amber badge counts WAITING
+    /// agents, not working ones (the pre-0.1.21 badge showed thinkingCount,
+    /// which read as "N agents need you" while meaning "N are working")
+    var needsYouCount: Int = 0
     @State private var pulse = false
 
     var body: some View {
@@ -891,8 +995,8 @@ struct StatusBarIcon: View {
             // amber — someone is waiting on a human decision — top urgency
             HStack(spacing: 1) {
                 Image(systemName: "exclamationmark.circle.fill").font(.system(size: 12)).foregroundStyle(.orange)
-                if thinkingCount > 1 {
-                    Text("\(thinkingCount)").font(.system(size: 10, weight: .bold)).foregroundStyle(.orange)
+                if needsYouCount > 1 {
+                    Text("\(needsYouCount)").font(.system(size: 10, weight: .bold)).foregroundStyle(.orange)
                 }
             }
         case .error:
@@ -904,6 +1008,7 @@ struct StatusBarIcon: View {
 
 struct PopupView: View {
     @ObservedObject var poller: SeatPoller
+    @ObservedObject private var selection = PanelSelection.shared
     /// Off by default: an external HTTP source needs the user to have a matching
     /// service and configure its endpoint. The three local sources are
     /// discovered automatically, so they default on.
@@ -965,34 +1070,45 @@ struct PopupView: View {
             Divider()
 
             // Agent list grouped by team (click a row to trigger its action)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(groupedTeams, id: \.0) { team, teamAgents in
-                        // Group header: collapsible + busy badge
-                        HStack(spacing: 4) {
-                            Image(systemName: collapsedTeams.contains(team) ? "chevron.right" : "chevron.down")
-                                .font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
-                            Text(team.uppercased()).font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(.secondary).tracking(1)
-                            let busy = teamAgents.filter { $0.thinking || $0.unreadDM > 0 || $0.needsYou }.count
-                            if busy > 0 {
-                                Text("\(busy)").font(.system(size: 8, weight: .bold))
-                                    .foregroundStyle(.white).padding(.horizontal, 4).padding(.vertical, 1)
-                                    .background(Capsule().fill(.orange))
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(groupedTeams, id: \.0) { team, teamAgents in
+                            // Group header: collapsible + busy badge
+                            HStack(spacing: 4) {
+                                Image(systemName: collapsedTeams.contains(team) ? "chevron.right" : "chevron.down")
+                                    .font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
+                                Text(team.uppercased()).font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.secondary).tracking(1)
+                                let busy = teamAgents.filter { $0.thinking || $0.unreadDM > 0 || $0.needsYou }.count
+                                if busy > 0 {
+                                    Text("\(busy)").font(.system(size: 8, weight: .bold))
+                                        .foregroundStyle(.white).padding(.horizontal, 4).padding(.vertical, 1)
+                                        .background(Capsule().fill(.orange))
+                                }
+                                Spacer()
+                                Text("\(visibleAgents(teamAgents).count)/\(teamAgents.filter { !HiddenAgents.contains($0.id) }.count)")
+                                    .font(.system(size: 9)).foregroundStyle(.tertiary)
                             }
-                            Spacer()
-                            Text("\(visibleAgents(teamAgents).count)/\(teamAgents.filter { !HiddenAgents.contains($0.id) }.count)")
-                                .font(.system(size: 9)).foregroundStyle(.tertiary)
-                        }
-                        .padding(.horizontal, 10).padding(.top, 6)
-                        .contentShape(Rectangle())
-                        .onTapGesture { toggleCollapse(team) }
-                        if !collapsedTeams.contains(team) {
-                            ForEach(sortedAgents(visibleAgents(teamAgents))) { agent in
-                                AgentRow(agent: agent) { poller.poll() }
+                            .padding(.horizontal, 10).padding(.top, 6)
+                            .contentShape(Rectangle())
+                            .onTapGesture { toggleCollapse(team) }
+                            if !collapsedTeams.contains(team) {
+                                ForEach(sortedAgents(visibleAgents(teamAgents))) { agent in
+                                    AgentRow(agent: agent, selected: selection.selectedId == agent.id) {
+                                        poller.poll()
+                                        // Hidden rows change the visible list without changing the
+                                        // snapshot — keep the keyboard roster in sync here too
+                                        PanelSelection.shared.update(rows: flatRows)
+                                    }
+                                }
                             }
                         }
                     }
+                }
+                .onReceive(selection.$selectedId) { id in
+                    // Keep the keyboard selection visible while walking long rosters
+                    if let id { proxy.scrollTo(id, anchor: .center) }
                 }
             }
             .frame(height: panelMetrics.listHeight)
@@ -1091,6 +1207,16 @@ struct PopupView: View {
         .frame(width: panelMetrics.width)
         .onAppear {
             panelMetrics = PopupView.computeMetrics(agents: poller.agents, activeOnly: activeOnly)
+            PanelSelection.shared.update(rows: flatRows)
+        }
+        .onChange(of: poller.agents) { _, _ in
+            PanelSelection.shared.update(rows: flatRows)
+        }
+        .onChange(of: activeOnly) { _, _ in
+            PanelSelection.shared.update(rows: flatRows)
+        }
+        .onChange(of: collapsedTeamsRaw) { _, _ in
+            PanelSelection.shared.update(rows: flatRows)
         }
         .contextMenu {
             Button {
@@ -1191,6 +1317,13 @@ struct PopupView: View {
         Dictionary(grouping: poller.agents, by: \.team)
             .sorted { $0.key < $1.key }
             .map { ($0.key, $0.value) }
+    }
+
+    /// Visible rows in display order — exactly what the keyboard walks
+    private var flatRows: [AgentSnapshot] {
+        groupedTeams.flatMap { team, teamAgents in
+            collapsedTeams.contains(team) ? [] : sortedAgents(visibleAgents(teamAgents))
+        }
     }
 }
 
