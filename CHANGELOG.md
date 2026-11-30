@@ -24,6 +24,14 @@ Escape closes the panel. The top visible row is preselected on open, so
   it previously showed the working count, which read as "N agents need you"
   while actually meaning "N agents are working"
 
+## [0.1.27] — 2026-11-30
+
+- Scroll bar no longer overlaps content: the roster's right edge now
+  reserves 10pt for the overlay indicator
+- Density dialed back: row min-height 34pt with tighter vertical
+  rhythm (3pt spacing), panel width clamp 600pt and scroll-area clamp
+  660pt — the panel breathes instead of feeling stuffed
+
 ## [0.1.26] — 2026-11-30
 
 Visual refresh toward the 2026 design direction (macOS Tahoe Liquid

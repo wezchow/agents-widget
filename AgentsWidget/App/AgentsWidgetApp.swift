@@ -1224,7 +1224,7 @@ struct PopupView: View {
             // Agent list grouped by team (click a row to trigger its action)
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
+                    LazyVStack(alignment: .leading, spacing: DS.rowSpacing) {
                         ForEach(groupedTeams, id: \.0) { team, teamAgents in
                             groupHeader(team: team, teamAgents: teamAgents)
                             if !collapsedTeams.contains(team) {
@@ -1245,6 +1245,7 @@ struct PopupView: View {
                     if let id { proxy.scrollTo(id, anchor: .center) }
                 }
             }
+            .padding(.trailing, 10)
             .frame(height: panelMetrics.listHeight)
 
             Divider()
@@ -1317,7 +1318,7 @@ struct PopupView: View {
     static func computeMetrics(agents: [AgentSnapshot], activeOnly: Bool) -> PanelMetrics {
         let rows = agents.filter { !activeOnly || $0.thinking || $0.unreadDM > 0 || $0.needsYou }.count
         let groups = Set(agents.map(\.team)).count
-        let h = CGFloat(min(max(320, 40 + groups * 24 + rows * 26), 720))
+        let h = CGFloat(min(max(300, 40 + groups * 26 + rows * 30), 660))
         let longest = agents.map { "\($0.name)  \($0.detail)" }.max(by: { $0.count < $1.count })?.count ?? 0
         let w = CGFloat(min(max(420, 300 + longest * 6), 640))
         return PanelMetrics(listHeight: h, width: w)
