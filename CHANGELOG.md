@@ -24,6 +24,23 @@ Escape closes the panel. The top visible row is preselected on open, so
   it previously showed the working count, which read as "N agents need you"
   while actually meaning "N agents are working"
 
+## [0.1.24] — 2026-11-30
+
+Visual-generation upgrade ("Command Center" design language):
+
+- Design tokens (DS): one semantic palette — needsYou amber / done
+  green / working blue — and one typography scale; no more scattered
+  literal styles (65 call sites consolidated)
+- Rows: 2.5pt status edge bar (urgency reads from color alone), hover
+  highlight with corner radius, monospaced detail line, bold weight
+  reserved for needs-you
+- Group headers: semantic color per group, count in a capsule outline,
+  heavy tracking micro-caps
+- Panel header: numeric attention dashboard (amber/green/blue counts
+  with icons) replacing the prose summary
+- Popover: vibrantDark appearance (command-center look on any wallpaper)
+- Keyboard selection gets a working-blue focus ring
+
 ## [0.1.23] — 2026-11-30
 
 Interaction redesign — attention-first architecture:

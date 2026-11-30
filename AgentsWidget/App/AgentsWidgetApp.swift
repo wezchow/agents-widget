@@ -61,6 +61,35 @@ enum OverallState {
     case error         // red — a source is failing
 }
 
+// MARK: - Design tokens ("Command Center" visual language)
+
+/// One place for every color/size/radius the UI uses. Semantic, not literal:
+/// consumers reference meaning (needsYou), never hex values.
+enum DS {
+    // Status palette (dark-mode-first, high contrast)
+    static let needsYou = Color(red: 1.00, green: 0.62, blue: 0.10)   // amber
+    static let done     = Color(red: 0.19, green: 0.82, blue: 0.35)   // green
+    static let working  = Color(red: 0.04, green: 0.52, blue: 1.00)   // blue
+    static let idle     = Color.white.opacity(0.85)
+    static let offline  = Color.secondary
+
+    // Typography scale (compact panel)
+    static let titleSize: CGFloat = 12
+    static let bodySize: CGFloat = 11.5
+    static let captionSize: CGFloat = 10
+    static let microSize: CGFloat = 9
+
+    // Shape
+    static let rowRadius: CGFloat = 6
+    static let edgeBarWidth: CGFloat = 2.5
+
+    // Group header metadata
+    static let groupColors: [String: Color] = [
+        "Needs You": needsYou, "Done": done, "Working": working,
+        "Online": idle, "Offline": offline,
+    ]
+}
+
 // MARK: - Settings store
 
 enum SettingsStore {
@@ -253,6 +282,9 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
         popover = NSPopover()
         popover.behavior = .transient
+        if #available(macOS 12, *) {
+            popover.appearance = NSAppearance(named: .vibrantDark)  // command-center look
+        }
         popover.contentViewController = NSHostingController(rootView: PopupRoot())
         popover.delegate = self
 
@@ -894,47 +926,47 @@ struct AgentRow: View {
     let agent: AgentSnapshot
     var selected: Bool = false
     var onSettingsChanged: () -> Void = {}
+    @State private var hovered = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            Circle().fill(Color(hex: agent.color) ?? .accentColor)
-                .frame(width: 8, height: 8)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(agent.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                Text(agent.detail).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+        HStack(spacing: 0) {
+            // Status edge bar — the row's urgency reads from 2.5pt of color
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(rowStatusColor)
+                .frame(width: DS.edgeBarWidth)
+                .padding(.vertical, 2)
+            HStack(spacing: 8) {
+                Circle().fill(Color(hex: agent.color) ?? .accentColor)
+                    .frame(width: 6, height: 6)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(agent.name)
+                        .font(.system(size: DS.bodySize, weight: agent.needsYou ? .bold : .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(agent.detail)
+                        .font(.system(size: DS.microSize, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                Spacer(minLength: 4)
+                statusBadge
             }
-            .frame(width: 148, alignment: .leading)
-            if agent.needsYou {
-                // amber: waiting on you
-                Image(systemName: "exclamationmark.circle").font(.system(size: 10)).foregroundStyle(.orange)
-                Text("needs you").font(.system(size: 11, weight: .bold)).foregroundStyle(.orange)
-            } else if agent.unreadDM > 0 {
-                // green: done, waiting for you to look
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 10)).foregroundStyle(.green)
-                Text("\(agent.unreadDM)").font(.system(size: 11, weight: .bold)).foregroundStyle(.green)
-            } else if agent.thinking {
-                // blue: working
-                ThinkingDots().frame(width: 26)
-                Text("working").font(.system(size: 11)).foregroundStyle(.blue)
-            } else if agent.online {
-                // white: idle
-                Image(systemName: "circle").font(.system(size: 8)).foregroundStyle(.white.opacity(0.7))
-                Text("idle").font(.system(size: 11)).foregroundStyle(.white.opacity(0.7))
-            } else {
-                Image(systemName: "powersleep").font(.system(size: 10)).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 4)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 1)
+        .frame(minHeight: 30)
         .background(
-            // Keyboard-selection highlight (v0.1.21); also gives the mouse
-            // cursor feedback beyond the pointing-hand it had before
-            RoundedRectangle(cornerRadius: 5)
-                .fill(selected ? Color.accentColor.opacity(0.32) : Color.clear)
+            RoundedRectangle(cornerRadius: DS.rowRadius)
+                .fill(selected ? Color.primary.opacity(0.14)
+                     : hovered ? Color.primary.opacity(0.08) : Color.clear)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.rowRadius)
+                .strokeBorder(selected ? DS.working.opacity(0.5) : Color.clear, lineWidth: 1)
         )
         .contentShape(Rectangle())
         .onHover { h in
+            hovered = h
             if h { NSCursor.pointingHand.push() } else { NSCursor.pop() }
         }
         .onTapGesture { performAgentAction(agent) }
@@ -975,6 +1007,38 @@ struct AgentRow: View {
             } label: {
                 Label("Hide This Agent", systemImage: "eye.slash")
             }
+        }
+    }
+
+    private var rowStatusColor: Color {
+        if agent.needsYou { return DS.needsYou }
+        if agent.unreadDM > 0 { return DS.done }
+        if agent.thinking { return DS.working }
+        if agent.online { return DS.idle.opacity(0.4) }
+        return DS.offline.opacity(0.3)
+    }
+
+    /// Right-side status: icon capsule (SF Symbols), color = state
+    @ViewBuilder private var statusBadge: some View {
+        if agent.needsYou {
+            Label("needs you", systemImage: "exclamationmark.circle.fill")
+                .font(.system(size: DS.captionSize, weight: .semibold))
+                .foregroundStyle(DS.needsYou)
+        } else if agent.unreadDM > 0 {
+            Label("\(agent.unreadDM)", systemImage: "checkmark.circle.fill")
+                .font(.system(size: DS.captionSize, weight: .semibold))
+                .foregroundStyle(DS.done)
+        } else if agent.thinking {
+            HStack(spacing: 3) {
+                ThinkingDots()
+                Text("working").font(.system(size: DS.captionSize)).foregroundStyle(DS.working)
+            }
+        } else if agent.online {
+            Image(systemName: "circle")
+                .font(.system(size: 8)).foregroundStyle(DS.idle.opacity(0.5))
+        } else {
+            Image(systemName: "powersleep")
+                .font(.system(size: 9)).foregroundStyle(DS.offline.opacity(0.5))
         }
     }
 }
@@ -1092,9 +1156,26 @@ struct PopupView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Header summary + active-only toggle
-            HStack(spacing: 8) {
-                Text(summaryText).font(.system(size: 12, weight: .semibold))
+            // Header: attention dashboard (numbers with semantic colors)
+            HStack(spacing: 12) {
+                HStack(spacing: 3) {
+                    Image(systemName: "exclamationmark.circle.fill").font(.system(size: 10))
+                        .foregroundStyle(DS.needsYou)
+                    Text("\(poller.agents.filter { $0.needsYou }.count)")
+                        .font(.system(size: DS.titleSize, weight: .heavy)).foregroundStyle(DS.needsYou)
+                }
+                HStack(spacing: 3) {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 10))
+                        .foregroundStyle(DS.done)
+                    Text("\(poller.agents.filter { !$0.needsYou && $0.unreadDM > 0 }.count)")
+                        .font(.system(size: DS.titleSize, weight: .semibold)).foregroundStyle(DS.done)
+                }
+                HStack(spacing: 3) {
+                    Image(systemName: "brain").font(.system(size: 10))
+                        .foregroundStyle(DS.working)
+                    Text("\(poller.agents.filter { $0.thinking }.count)")
+                        .font(.system(size: DS.titleSize, weight: .semibold)).foregroundStyle(DS.working)
+                }
                 Spacer()
                 if !poller.connected {
                     Label(poller.lastError ?? "offline", systemImage: "exclamationmark.triangle.fill")
@@ -1115,25 +1196,7 @@ struct PopupView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(groupedTeams, id: \.0) { team, teamAgents in
-                            // Group header: collapsible + busy badge
-                            HStack(spacing: 4) {
-                                Image(systemName: collapsedTeams.contains(team) ? "chevron.right" : "chevron.down")
-                                    .font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
-                                Text(team.uppercased()).font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(.secondary).tracking(1)
-                                let busy = teamAgents.filter { $0.thinking || $0.unreadDM > 0 || $0.needsYou }.count
-                                if busy > 0 {
-                                    Text("\(busy)").font(.system(size: 8, weight: .bold))
-                                        .foregroundStyle(.white).padding(.horizontal, 4).padding(.vertical, 1)
-                                        .background(Capsule().fill(.orange))
-                                }
-                                Spacer()
-                                Text("\(visibleAgents(teamAgents).count)/\(teamAgents.filter { !HiddenAgents.contains($0.id) }.count)")
-                                    .font(.system(size: 9)).foregroundStyle(.tertiary)
-                            }
-                            .padding(.horizontal, 10).padding(.top, 6)
-                            .contentShape(Rectangle())
-                            .onTapGesture { toggleCollapse(team) }
+                            groupHeader(team: team, teamAgents: teamAgents)
                             if !collapsedTeams.contains(team) {
                                 ForEach(sortedAgents(visibleAgents(teamAgents))) { agent in
                                     AgentRow(agent: agent, selected: selection.selectedId == agent.id) {
@@ -1231,6 +1294,31 @@ struct PopupView: View {
 
     static var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+    }
+
+    /// Group header: chevron + title + count capsule (color = group semantics)
+    @ViewBuilder private func groupHeader(team: String, teamAgents: [AgentSnapshot]) -> some View {
+        let accent = DS.groupColors[team] ?? .secondary
+        let visible = visibleAgents(teamAgents)
+        let total = teamAgents.filter { !HiddenAgents.contains($0.id) }.count
+        HStack(spacing: 6) {
+            Image(systemName: collapsedTeams.contains(team) ? "chevron.right" : "chevron.down")
+                .font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
+            Text(team.uppercased())
+                .font(.system(size: DS.microSize, weight: .heavy))
+                .foregroundStyle(accent).tracking(1.2)
+            Text("\(visible.count)")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(accent)
+                .padding(.horizontal, 5).padding(.vertical, 1)
+                .background(Capsule().strokeBorder(accent.opacity(0.5), lineWidth: 0.8))
+            Spacer()
+            Text("\(total)")
+                .font(.system(size: DS.microSize)).foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 10).padding(.top, 8)
+        .contentShape(Rectangle())
+        .onTapGesture { toggleCollapse(team) }
     }
 
     /// Attention-first grouping (redesign): the panel answers "what needs
