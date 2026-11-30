@@ -332,6 +332,29 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
     private func showMenu() {
         let menu = NSMenu()
+        // Dynamic head: the agents that need you, one click to their terminal.
+        // The most common action never opens the panel at all.
+        let attention = StatusBarState.shared.agents.filter { $0.needsYou }
+        let done = StatusBarState.shared.agents.filter { !$0.needsYou && $0.unreadDM > 0 }
+        if !attention.isEmpty || !done.isEmpty {
+            for agent in attention {
+                let item = NSMenuItem(title: "⚠︎ \(agent.name)",
+                                       action: #selector(focusAgent(_:)),
+                                       keyEquivalent: "")
+                item.representedObject = agent.id
+                item.target = self
+                menu.addItem(item)
+            }
+            for agent in done.prefix(3) {
+                let item = NSMenuItem(title: "✓ \(agent.name)",
+                                       action: #selector(focusAgent(_:)),
+                                       keyEquivalent: "")
+                item.representedObject = agent.id
+                item.target = self
+                menu.addItem(item)
+            }
+            menu.addItem(NSMenuItem.separator())
+        }
         menu.addItem(withTitle: "Open Web UI", action: #selector(openWebUI), keyEquivalent: "")
         menu.addItem(withTitle: "Refresh Now", action: #selector(refreshNow), keyEquivalent: "r")
         menu.addItem(NSMenuItem.separator())
@@ -348,6 +371,12 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         }
     }
 
+    @objc private func focusAgent(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String,
+              let agent = StatusBarState.shared.agents.first(where: { $0.id == id }) else { return }
+        performAgentAction(agent)
+    }
+
     @objc private func openPreferences() { PreferencesWindowController.shared.show() }
 
     @objc private func openWebUI() { NSWorkspace.shared.open(SettingsStore.officeURL) }
@@ -361,14 +390,39 @@ extension Notification.Name {
 }
 
 /// The SwiftUI icon shown in the menu bar (observable, driven by the poller)
+/// The SwiftUI icon shown in the menu bar. Redesign: the icon itself is the
+/// dashboard — the attention count rides in the menu bar so the
+/// highest-frequency question ("does anything need me?") needs ZERO clicks.
 struct StatusBarRoot: View {
     @ObservedObject var poller = StatusBarState.shared
     var body: some View {
-        StatusBarIcon(state: poller.overall,
-                     unread: poller.agents.reduce(0) { $0 + $1.unreadDM },
-                     thinkingCount: poller.agents.filter(\.thinking).count,
-                     needsYouCount: poller.agents.filter(\.needsYou).count)
-            .padding(.horizontal, 2)
+        let needsYou = poller.agents.filter { $0.needsYou }.count
+        let done = poller.agents.filter { !$0.needsYou && $0.unreadDM > 0 }.count
+        let working = poller.agents.filter { $0.thinking }.count
+        HStack(spacing: 2) {
+            if needsYou > 0 {
+                Text("\(needsYou)")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 4).padding(.vertical, 1)
+                    .background(Capsule().fill(.orange))
+                Image(systemName: "exclamationmark.circle.fill")
+                    .font(.system(size: 11)).foregroundStyle(.orange)
+            } else if done > 0 {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 12)).foregroundStyle(.green)
+                Text("\(done)").font(.system(size: 10, weight: .bold)).foregroundStyle(.green)
+            } else if working > 0 {
+                Image(systemName: "brain").font(.system(size: 12)).foregroundStyle(.blue)
+                Text("\(working)").font(.system(size: 10, weight: .bold)).foregroundStyle(.blue)
+            } else if poller.agents.contains(where: { $0.online }) {
+                Image(systemName: "circle").font(.system(size: 10)).foregroundStyle(.white.opacity(0.85))
+            } else {
+                Image(systemName: "powersleep").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 2)
+        .help(Notifier.tooltipCache)
     }
 }
 
@@ -1179,10 +1233,21 @@ struct PopupView: View {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
     }
 
+    /// Attention-first grouping (redesign): the panel answers "what needs
+    /// me?" before "what is running?" — groups ordered by urgency, not by
+    /// source. Source remains visible in each row's color dot.
     var groupedTeams: [(String, [AgentSnapshot])] {
-        Dictionary(grouping: poller.agents, by: \.team)
-            .sorted { $0.key < $1.key }
-            .map { ($0.key, $0.value) }
+        let groups: [(String, (AgentSnapshot) -> Bool)] = [
+            ("Needs You", { $0.needsYou }),
+            ("Done", { !$0.needsYou && $0.unreadDM > 0 }),
+            ("Working", { !$0.needsYou && $0.unreadDM == 0 && $0.thinking }),
+            ("Online", { !$0.needsYou && $0.unreadDM == 0 && !$0.thinking && $0.online }),
+            ("Offline", { !$0.online }),
+        ]
+        return groups.compactMap { name, pred in
+            let members = sortedAgents(visibleAgents(poller.agents.filter(pred)))
+            return members.isEmpty ? nil : (name, members)
+        }
     }
 
     /// Visible rows in display order — exactly what the keyboard walks

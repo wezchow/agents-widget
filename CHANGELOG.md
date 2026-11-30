@@ -24,6 +24,22 @@ Escape closes the panel. The top visible row is preselected on open, so
   it previously showed the working count, which read as "N agents need you"
   while actually meaning "N agents are working"
 
+## [0.1.23] — 2026-11-30
+
+Interaction redesign — attention-first architecture:
+
+- The menu bar icon IS the dashboard: an amber capsule with the
+  needs-you count (the one number that matters), falling back to
+  green-done count / blue-working count. The highest-frequency
+  question — "does anything need me?" — now needs ZERO clicks
+- The icon's right-click menu gains a dynamic head: every needs-you
+  agent listed at the top (amber mark), top done agents (green mark),
+  one click each straight to its terminal — the most common action
+  never opens the panel
+- The panel regroups attention-first: Needs You → Done → Working →
+  Online → Offline, replacing source-based grouping (source stays
+  visible as the row's color dot)
+
 ## [0.1.22] — 2026-11-30
 
 Coherence pass (user review): the panel still carried the old inline
