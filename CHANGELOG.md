@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 Versioning: 0.1.x patch increments during early development;
 minor/major bumps are reserved for real milestones.
 
+## [0.1.20] — 2026-11-30
+
+- Fix: the status icon could vanish entirely. Its creation hung off a
+  Settings-scene onAppear, which macOS does not guarantee at launch —
+  when no Settings window ever opened, no icon was ever built. The
+  status item is now created in the app init (main-queue async) with the
+  scene onAppear kept only as an idempotent fallback
+
 ## [0.1.19] — 2026-11-30
 
 Codex rows now show the amber "needs you" state. Until now codex was the

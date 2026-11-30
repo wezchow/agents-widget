@@ -1262,6 +1262,12 @@ struct AgentsWidgetApp: App {
         NotificationCenter.default.publisher(for: .requestPoll)
             .sink { _ in p.poll() }
             .store(in: &Self.cancellables)
+        // Build the status item as soon as the app finishes launching.
+        // (A Settings-scene onAppear is NOT guaranteed on launch — the icon
+        // disappeared entirely when no Settings window ever opened.)
+        DispatchQueue.main.async {
+            StatusBarController.shared.setup()
+        }
     }
 
     private static var cancellables: Set<AnyCancellable> = []
