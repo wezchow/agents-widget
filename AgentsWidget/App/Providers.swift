@@ -112,21 +112,22 @@ final class ClaudeCodeProvider: Provider {
 /// Codex has no per-session status file; mtime heat is an approximation for
 /// "thinking" (documented as such, deliberately).
 final class CodexProvider: Provider {
-    /// Read a rollout's session_meta line for cwd/originator (first ~4KB suffice;
-    /// the meta record is the first line of the JSONL).
-    static func rolloutMeta(path: String) -> (cwd: String?, originator: String?) {
-        guard let h = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) else { return (nil, nil) }
+    /// Read a rollout's session_meta line for cwd/originator/session_id (the
+    /// meta record is the first line of the JSONL; 64KB of head covers it).
+    static func rolloutMeta(path: String) -> (cwd: String?, originator: String?, sessionId: String?) {
+        guard let h = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) else { return (nil, nil, nil) }
         defer { try? h.close() }
         let head = (try? h.read(upToCount: 65536)) ?? Data()
         guard let text = String(data: head, encoding: .utf8),
               let firstLine = text.split(separator: "\n").first,
               let obj = try? JSONSerialization.jsonObject(with: Data(firstLine.utf8)) as? [String: Any] else {
-            return (nil, nil)
+            return (nil, nil, nil)
         }
         let payload = (obj["payload"] as? [String: Any]) ?? obj
         let cwd = payload["cwd"] as? String
         let originator = payload["originator"] as? String
-        return (cwd, originator)
+        let sessionId = payload["session_id"] as? String
+        return (cwd, originator, sessionId)
     }
 
     /// Test sandboxes: temp dirs and test-runner workspaces produce rollouts
@@ -172,18 +173,30 @@ final class CodexProvider: Provider {
                 // automated integration tests (e.g. a security agent probing
                 // codex with fake app-servers) produce rollouts that are NOT
                 // user sessions, but they lit up the panel as phantom agents.
-                let (cwd, originator) = Self.rolloutMeta(path: p)
+                let (cwd, originator, sessionId) = Self.rolloutMeta(path: p)
                 if Self.isTestSandbox(cwd: cwd, originator: originator) { continue }
-                let sid = f.replacingOccurrences(of: "rollout-", with: "")
-                    .replacingOccurrences(of: ".jsonl", with: "")
-                let title = cwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? String(sid.suffix(8))
+                let title = cwd.map { URL(fileURLWithPath: $0).lastPathComponent }
+                    ?? sessionId.map { String($0.prefix(8)) } ?? "codex"
+                // Click-through: resume the session in Terminal. `codex resume`
+                // takes the session_meta UUID (not the rollout filename);
+                // cd into the workspace first, same as the other sources.
+                var cmd: String? = nil
+                if let sessionId {
+                    let resume = "codex resume \(shellEscape(sessionId))"
+                    cmd = cwd.map { "cd \(shellEscape($0)) && \(resume)" } ?? resume
+                }
+                // Detail shows the real session id tail — the filename's
+                // prefix(8) is always a date ("2026-11-"), useless as an id.
+                var detail = originator ?? "codex"
+                if let sessionId { detail = "\(sessionId.prefix(8))… · " + detail }
+                detail += " · \(Int(age))s ago"
                 out.append(AgentSnapshot(
                     source: name, name: title, team: "codex", color: "#10a37f",
                     online: age < 3600 * 6,       // touched within 6h = session exists
                     thinking: age < hotWindow,    // still writing within 2min = running
                     unreadDM: 0, needsYou: false,
-                    detail: "\(sid.prefix(8))… · \(originator ?? "codex") · \(Int(age))s ago",
-                    actionURL: nil, actionCommand: nil))
+                    detail: detail,
+                    actionURL: nil, actionCommand: cmd))
             }
         }
         out.sort { $0.name < $1.name }

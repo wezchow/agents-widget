@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 Versioning: 0.1.x patch increments during early development;
 minor/major bumps are reserved for real milestones.
 
+## [0.1.12] — 2026-11-30
+
+- Codex rows are clickable: every source's rows now resume their session —
+  codex rows open Terminal in the session's workspace and run
+  `codex resume <sessionId>` (the real session_meta UUID, not the rollout
+  filename, which only embeds it). Before this, codex was the only source
+  whose rows did nothing on click
+- Codex detail line shows the actual session id tail; it previously showed
+  the rollout filename's first 8 chars, which is always a date ("2026-11-")
+
 ## [0.1.11] — 2026-11-30
 
 - Codex source filters test sandboxes: rollouts whose session cwd sits in
