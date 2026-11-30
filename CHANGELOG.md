@@ -4,6 +4,24 @@ All notable changes to this project are documented here.
 Versioning: 0.1.x patch increments during early development;
 minor/major bumps are reserved for real milestones.
 
+## [0.1.15] — 2026-11-30
+
+- Fixed a crash class where two agent rows sharing a display name killed the
+  app: row identity was derived from the project name (cwd tail), so two
+  codex sessions in the same directory — or two claude-code processes in
+  same-named directories — collided inside the transition detector and
+  trapped in Dictionary(uniqueKeysWithValues:). This was not hypothetical:
+  the deployed 0.1.10 died exactly this way (crash report 2026-11-30), and
+  the unfixed 0.1.14 reproduced it live within seconds of two same-cwd
+  rollouts appearing
+- Rows are now identified by session identity: claude-code by session UUID
+  (file-name fallback), codex by rollout session UUID (file-name fallback),
+  hermes by profile directory, HTTP seats by seat name. Same-named
+  directories now render as distinct rows instead of crashing the poller
+- The transition detector merges duplicate ids defensively instead of
+  trapping, so a future provider bug degrades to one merged row rather
+  than a dead menu bar app
+
 ## [0.1.14] — 2026-11-30
 
 - Clicking an agent with a live TUI now focuses its EXISTING terminal tab

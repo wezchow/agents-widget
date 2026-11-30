@@ -13,7 +13,11 @@ import SQLite3
 // MARK: - Unified model
 
 struct AgentSnapshot: Identifiable, Equatable {
-    var id: String { "\(source):\(name)" }
+    /// Stable per-session identity (source + session id). NOT the display
+    /// name: two sessions in same-named directories must stay distinct rows —
+    /// a name-derived id once made two rows collide inside the transition
+    /// detector and crashed the app (SIGTRAP, v0.1.10).
+    let id: String
     let source: String      // claude-code / codex / hermes / virtual-office ...
     let name: String        // display name (project / seat / profile name)
     let team: String        // grouping
@@ -94,7 +98,13 @@ final class ClaudeCodeProvider: Provider {
             let status = j["status"] as? String ?? "idle"
             let proj = URL(fileURLWithPath: cwd).lastPathComponent
             let ageMin = max(0, (Int64(Date().timeIntervalSince1970 * 1000) - started) / 60000)
+            // Identity: the claude session UUID (stable across resumes);
+            // fall back to the session file name, which is per-process and
+            // unique — never the display name (cwd tail), which collides when
+            // two agents run in same-named directories.
+            let sessionKey = (j["sessionId"] as? String) ?? String(f.dropLast(".json".count))
             out.append(AgentSnapshot(
+                id: name + ":" + sessionKey,
                 source: name, name: proj, team: "claude-code", color: "#d97706",
                 online: alive, thinking: alive && status == "busy",
                 unreadDM: 0, needsYou: alive && status == "waiting",
@@ -213,7 +223,13 @@ final class CodexProvider: Provider {
                 var detail = originator ?? "codex"
                 if let sessionId { detail = "\(sessionId.prefix(8))… · " + detail }
                 detail += " · \(Int(age))s ago"
+                // Identity: the rollout's session UUID, falling back to the
+                // rollout file name (timestamp + uuid — always unique). The
+                // display name (cwd tail) is NOT unique: several concurrent
+                // codex sessions in one workspace must not collapse into one id.
+                let sessionKey = sessionId ?? f
                 out.append(AgentSnapshot(
+                    id: name + ":" + sessionKey,
                     source: name, name: title, team: "codex", color: "#10a37f",
                     online: age < 3600 * 6,       // touched within 6h = session exists
                     thinking: age < hotWindow,    // still writing within 2min = running
@@ -447,6 +463,7 @@ final class HermesProvider: Provider {
                 }
             }
             out.append(AgentSnapshot(
+                id: name + ":" + d,   // profile directory names are unique
                 source: name, name: d, team: "hermes", color: "#3b82f6",
                 online: online, thinking: leaseCount > 0,
                 unreadDM: 0, needsYou: online && (turnJustEnded || descSignalsWait),
@@ -471,7 +488,8 @@ final class VirtualOfficeProvider: Provider {
     /// the last cache here; the polling loop calls fetch first, then snapshot.
     func snapshot() -> (agents: [AgentSnapshot], error: String?) {
         let agents = lastSeats.map { s in
-            AgentSnapshot(source: name, name: s.name, team: s.team, color: s.color,
+            AgentSnapshot(id: name + ":" + s.name,   // seat names are unique per server contract
+                          source: name, name: s.name, team: s.team, color: s.color,
                           online: s.online, thinking: s.thinking,
                           unreadDM: s.unreadDM, needsYou: false,
                           detail: s.team,

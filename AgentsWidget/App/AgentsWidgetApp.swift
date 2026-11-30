@@ -390,7 +390,14 @@ final class SeatPoller: ObservableObject {
 
     private func detectTransitions(_ newAgents: [AgentSnapshot]) -> [TransitionEvent] {
         var events: [TransitionEvent] = []
-        let newById = Dictionary(uniqueKeysWithValues: newAgents.map { ($0.id, $0) })
+        // Identity is per-session (providers key rows by session id, not the
+        // display name). The uniquing closure is a last-resort guard: a future
+        // provider that emits duplicate ids must degrade to one merged row,
+        // not crash the app — v0.1.10 hit exactly that trap here (SIGTRAP in
+        // Dictionary(uniqueKeysWithValues:)) when two codex rollouts shared a
+        // cwd-derived display name.
+        let newById = Dictionary(newAgents.map { ($0.id, $0) },
+                                 uniquingKeysWith: { a, _ in a })
         if !firstPoll {
             for s in newAgents {
                 guard let p = prevById[s.id] else { continue }
