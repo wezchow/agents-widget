@@ -28,6 +28,14 @@ minor/major bumps are reserved for real milestones.
   the same workspace name no longer crash the panel (duplicate
   SwiftUI ForEach id). Found and fixed by the iteration loop
 
+## [0.1.17] — 2026-11-30
+
+- Footer 'Check for Updates': GitHub API latest-release lookup with
+  dotted-version comparison, result as a notification (click-through to
+  the release page when an update exists)
+- Panel-whitespace context menu: Open Web UI / Refresh Now /
+  Check for Updates… / Quit Agents Widget — the customary tail items
+
 ## [0.1.16] — 2026-11-30
 
 - Right-click context menu on every agent row:
