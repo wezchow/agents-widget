@@ -130,11 +130,30 @@ final class CodexProvider: Provider {
         return (cwd, originator, sessionId)
     }
 
+    /// Darwin symlinks its system roots: /tmp -> /private/tmp and
+    /// /var -> /private/var. A rollout's cwd is recorded in whichever shape
+    /// the launcher used — interactive shells hand codex the literal form,
+    /// probe harnesses and some APIs hand it the resolved form.
+    /// Normalize to the resolved shape (purely lexical: sandbox dirs are
+    /// often deleted while the rollout is still within the display window,
+    /// so filesystem resolution like realpath() would fail there).
+    static func darwinResolvedPath(_ p: String) -> String {
+        if p == "/tmp" || p.hasPrefix("/tmp/") { return "/private" + p }
+        if p == "/var" || p.hasPrefix("/var/") { return "/private" + p }
+        return p
+    }
+
     /// Test sandboxes: temp dirs and test-runner workspaces produce rollouts
-    /// that are not user sessions.
+    /// that are not user sessions. The cwd is normalized to its symlink-
+    /// resolved shape first, so both the literal form (/tmp/...) and the
+    /// resolved form (/private/tmp/...) of a sandbox are caught.
     static func isTestSandbox(cwd: String?, originator: String?) -> Bool {
         if let cwd {
-            if cwd.hasPrefix("/tmp/") || cwd.hasPrefix("/var/folders/") { return true }
+            let resolved = Self.darwinResolvedPath(cwd)
+            let sandboxRoots = ["/private/tmp", "/private/var/folders"]
+            if sandboxRoots.contains(where: { resolved == $0 || resolved.hasPrefix($0 + "/") }) {
+                return true
+            }
             if cwd.contains("Test") && cwd.contains("/001/") { return true }  // swift-test pools
         }
         return false

@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 Versioning: 0.1.x patch increments during early development;
 minor/major bumps are reserved for real milestones.
 
+## [0.1.13] — 2026-11-30
+
+- Codex sandbox filter catches the symlink-resolved form of temp paths:
+  probe harnesses resolve Darwin's /tmp and /var symlinks before launching
+  codex, so rollouts with a session cwd of /private/tmp/... or
+  /private/var/folders/... slipped past the literal /tmp/ and
+  /var/folders/ prefix match and showed up as phantom agents once their
+  mtime entered the 3-day display window
+- Path normalization is lexical (no filesystem resolution), so sandboxes
+  deleted while their rollout is still within the window stay filtered
+
 ## [0.1.12] — 2026-11-30
 
 - Codex rows are clickable: every source's rows now resume their session —
