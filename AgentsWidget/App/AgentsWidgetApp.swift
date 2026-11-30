@@ -88,6 +88,11 @@ enum DS {
         "Needs You": needsYou, "Done": done, "Working": working,
         "Online": idle, "Offline": offline,
     ]
+
+    // Liquid-glass surfaces (macOS 26 Tahoe direction, 14-compatible)
+    static let rowSpacing: CGFloat = 3
+    static let rowMinHeight: CGFloat = 34
+    static let panelPadding: CGFloat = 12
 }
 
 // MARK: - Settings store
@@ -952,15 +957,24 @@ struct AgentRow: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
         }
-        .frame(minHeight: 30)
+        .frame(minHeight: DS.rowMinHeight)
         .background(
-            RoundedRectangle(cornerRadius: DS.rowRadius)
-                .fill(selected ? Color.primary.opacity(0.14)
-                     : hovered ? Color.primary.opacity(0.08) : Color.clear)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DS.rowRadius)
-                .strokeBorder(selected ? DS.working.opacity(0.5) : Color.clear, lineWidth: 1)
+            ZStack {
+                // glass card: subtle fill + top light seam (liquid-gloss)
+                RoundedRectangle(cornerRadius: DS.rowRadius)
+                    .fill(hovered ? Color.white.opacity(0.10)
+                         : selected ? Color.white.opacity(0.07)
+                         : Color.white.opacity(0.035))
+                RoundedRectangle(cornerRadius: DS.rowRadius)
+                    .fill(
+                        LinearGradient(colors: [.white.opacity(0.10), .clear],
+                                       startPoint: .top, endPoint: .init(x: 0.5, y: 0.35))
+                    )
+                RoundedRectangle(cornerRadius: DS.rowRadius)
+                    .strokeBorder(selected ? DS.working.opacity(0.6)
+                                  : hovered ? Color.white.opacity(0.14) : Color.clear,
+                                  lineWidth: 1)
+            }
         )
         .contentShape(Rectangle())
         .onHover { h in
@@ -1178,19 +1192,19 @@ struct PopupView: View {
                     Image(systemName: "exclamationmark.circle.fill").font(.system(size: 10))
                         .foregroundStyle(DS.needsYou)
                     Text("\(poller.agents.filter { $0.needsYou }.count)")
-                        .font(.system(size: DS.titleSize, weight: .heavy)).foregroundStyle(DS.needsYou)
+                        .font(.system(size: DS.titleSize + 1, weight: .heavy, design: .rounded)).foregroundStyle(DS.needsYou)
                 }
                 HStack(spacing: 3) {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 10))
                         .foregroundStyle(DS.done)
                     Text("\(poller.agents.filter { !$0.needsYou && $0.unreadDM > 0 }.count)")
-                        .font(.system(size: DS.titleSize, weight: .semibold)).foregroundStyle(DS.done)
+                        .font(.system(size: DS.titleSize, weight: .semibold, design: .rounded)).foregroundStyle(DS.done)
                 }
                 HStack(spacing: 3) {
                     Image(systemName: "brain").font(.system(size: 10))
                         .foregroundStyle(DS.working)
                     Text("\(poller.agents.filter { $0.thinking }.count)")
-                        .font(.system(size: DS.titleSize, weight: .semibold)).foregroundStyle(DS.working)
+                        .font(.system(size: DS.titleSize, weight: .semibold, design: .rounded)).foregroundStyle(DS.working)
                 }
                 Spacer()
                 if !poller.connected {
@@ -1203,7 +1217,7 @@ struct PopupView: View {
                 Toggle("", isOn: $activeOnly).toggleStyle(.switch).controlSize(.mini)
                     .labelsHidden()
             }
-            .padding(.horizontal, 10).padding(.vertical, 6)
+            .padding(.horizontal, DS.panelPadding).padding(.vertical, 8)
 
             Divider()
 
@@ -1245,6 +1259,7 @@ struct PopupView: View {
             .padding(8)
         }
         .frame(width: panelMetrics.width)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
         .onAppear {
             panelMetrics = PopupView.computeMetrics(agents: poller.agents, activeOnly: activeOnly)
             PanelSelection.shared.update(rows: flatRows)
@@ -1319,20 +1334,20 @@ struct PopupView: View {
         let total = teamAgents.filter { !HiddenAgents.contains($0.id) }.count
         HStack(spacing: 6) {
             Image(systemName: collapsedTeams.contains(team) ? "chevron.right" : "chevron.down")
-                .font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
+                .font(.system(size: 7, weight: .bold)).foregroundStyle(.secondary)
             Text(team.uppercased())
                 .font(.system(size: DS.microSize, weight: .heavy))
-                .foregroundStyle(accent).tracking(1.2)
+                .foregroundStyle(accent).tracking(1.4)
             Text("\(visible.count)")
-                .font(.system(size: 8, weight: .bold))
+                .font(.system(size: DS.microSize, weight: .bold, design: .rounded))
                 .foregroundStyle(accent)
-                .padding(.horizontal, 5).padding(.vertical, 1)
-                .background(Capsule().strokeBorder(accent.opacity(0.5), lineWidth: 0.8))
+                .padding(.horizontal, 6).padding(.vertical, 1.5)
+                .background(Capsule().fill(accent.opacity(0.16)))
             Spacer()
             Text("\(total)")
-                .font(.system(size: DS.microSize)).foregroundStyle(.tertiary)
+                .font(.system(size: DS.microSize, design: .rounded)).foregroundStyle(.tertiary)
         }
-        .padding(.horizontal, 10).padding(.top, 8)
+        .padding(.horizontal, DS.panelPadding).padding(.top, 10)
         .contentShape(Rectangle())
         .onTapGesture { toggleCollapse(team) }
     }

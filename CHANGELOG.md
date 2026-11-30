@@ -24,6 +24,22 @@ Escape closes the panel. The top visible row is preselected on open, so
   it previously showed the working count, which read as "N agents need you"
   while actually meaning "N agents are working"
 
+## [0.1.26] — 2026-11-30
+
+Visual refresh toward the 2026 design direction (macOS Tahoe Liquid
+Glass, the language the new Raycast also adopted):
+
+- Panel backdrop: .ultraThinMaterial frosted glass (wallpaper shows
+  through) replacing the flat vibrantDark fill; forced dark appearance
+  removed so colors adapt for contrast
+- Rows: glass cards — subtle white fill, a top light-seam gradient
+  (liquid gloss), hover/selected states brighten the glass instead of
+  painting gray
+- Group headers: count in a translucent semantic-color capsule fill
+  (was outline stroke); rounded-design numerals
+- Header numbers in rounded design; more breathing room overall
+  (row height 34pt, panel padding up)
+
 ## [0.1.25] — 2026-11-30
 
 Animation + indicator fixes (user report):
