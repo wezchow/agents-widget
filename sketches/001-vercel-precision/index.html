@@ -1,0 +1,108 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Geist", "Inter", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    background: #1a1d23;
+    display: flex; justify-content: center; padding: 60px 0;
+    min-height: 100vh;
+  }
+  /* Vercel Precision: pure black/white discipline, Geist-like, monochrome
+     with one signal color (blue). Density from typography, not boxes. */
+  .panel {
+    width: 400px;
+    background: #000;
+    border: 1px solid #262626;
+    border-radius: 12px;
+    box-shadow: 0 24px 70px rgba(0,0,0,0.6);
+    overflow: hidden;
+  }
+  .header {
+    display: flex; align-items: center; gap: 16px;
+    padding: 16px 18px 14px;
+    border-bottom: 1px solid #1a1a1a;
+  }
+  .hstat { display: flex; align-items: baseline; gap: 6px; }
+  .hstat b { font-size: 18px; font-weight: 600; color: #ededed; letter-spacing: -0.3px; }
+  .hstat.urgent b { color: #3291ff; }
+  .hstat span { font-size: 10px; color: #a1a1a1; text-transform: uppercase; letter-spacing: 0.8px; }
+  .spacer { flex: 1; }
+  .toggle { font-size: 11px; color: #a1a1a1; cursor: pointer; }
+  .toggle b { color: #ededed; font-weight: 500; }
+  .list { padding: 4px 6px; }
+  .group {
+    font-size: 10px; font-weight: 600; color: #52525b;
+    text-transform: uppercase; letter-spacing: 1.2px;
+    padding: 14px 12px 7px;
+  }
+  .group i { font-style: normal; color: #71717a; font-weight: 400; margin-left: 6px; }
+  .row {
+    display: flex; align-items: center;
+    padding: 8px 12px; border-radius: 8px;
+    font-size: 12.5px; color: #d4d4d8;
+    cursor: pointer; position: relative;
+  }
+  .row:hover { background: #111113; }
+  .row::before {
+    content: ""; position: absolute; left: 0; top: 20%; bottom: 20%;
+    width: 2px; border-radius: 1px; background: transparent;
+  }
+  .row.urgent::before { background: #3291ff; }
+  .row.working::before { background: #52525b; }
+  .row .name { font-weight: 500; color: #ededed; letter-spacing: -0.1px; }
+  .row .sep { color: #3f3f46; margin: 0 8px; }
+  .row .detail { font-size: 11px; color: #71717a; font-family: ui-monospace, "SF Mono", monospace;
+                 white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .meta { flex: 1; min-width: 0; display: flex; align-items: baseline; }
+  .tag {
+    font-size: 10px; font-weight: 500; letter-spacing: 0.3px;
+    padding: 2px 7px; border-radius: 4px;
+    color: #a1a1a1; background: #141414; border: 1px solid #262626;
+  }
+  .row.urgent .tag { color: #3291ff; background: rgba(50,145,255,0.08); border-color: rgba(50,145,255,0.25); }
+  .row.done .tag { color: #32a35f; }
+  .dots { display: inline-flex; gap: 3px; margin-right: 6px; }
+  .dots i { width: 3px; height: 3px; border-radius: 50%; background: #3291ff; animation: w 1.4s infinite; }
+  .dots i:nth-child(2) { animation-delay: 0.2s; } .dots i:nth-child(3) { animation-delay: 0.4s; }
+  @keyframes w { 0%,100% { opacity: 0.25; } 50% { opacity: 1; } }
+  .footer {
+    display: flex; align-items: center;
+    padding: 10px 18px;
+    border-top: 1px solid #1a1a1a;
+    font-size: 10.5px; color: #52525b;
+  }
+  .footer .spacer { flex: 1; }
+  .footer span { cursor: pointer; }
+</style>
+</head>
+<body>
+  <div class="panel">
+    <div class="header">
+      <div class="hstat urgent"><b>2</b><span>need you</span></div>
+      <div class="hstat"><b>4</b><span>done</span></div>
+      <div class="hstat"><b>9</b><span>working</span></div>
+      <div class="spacer"></div>
+      <div class="toggle">Active <b>ON</b></div>
+    </div>
+    <div class="list">
+      <div class="group">Needs You <i>2</i></div>
+      <div class="row urgent"><span class="name">misc</span><span class="sep">—</span><span class="meta"><span class="detail">starting new turn · just now</span></span><span class="tag">waiting</span></div>
+      <div class="row urgent"><span class="name">auth-service</span><span class="sep">—</span><span class="meta"><span class="detail">requires input · 2m</span></span><span class="tag">waiting</span></div>
+      <div class="group">Working <i>9</i></div>
+      <div class="row working"><span class="dots"><i></i><i></i><i></i></span><span class="name">build-verify</span><span class="meta"><span class="sep">—</span><span class="detail">terminal · 355s</span></span></div>
+      <div class="row working"><span class="dots"><i></i><i></i><i></i></span><span class="name">eva</span><span class="meta"><span class="sep">—</span><span class="detail">stream response</span></span></div>
+      <div class="group">Online <i>12</i></div>
+      <div class="row"><span class="name">planner</span><span class="sep">—</span><span class="meta"><span class="detail">TUI open, idle</span></span></div>
+      <div class="group">Done <i>4</i></div>
+      <div class="row done"><span class="name">staging-uat</span><span class="sep">—</span><span class="meta"><span class="detail">F2 pass · 5m</span></span><span class="tag">3</span></div>
+    </div>
+    <div class="footer">
+      <span>v0.2.0</span><div class="spacer"></div><span>Refresh ⌘R</span>
+    </div>
+  </div>
+</body>
+</html>

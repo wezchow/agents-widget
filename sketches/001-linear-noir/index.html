@@ -1,0 +1,147 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    background: #1a1d23;
+    display: flex; justify-content: center; padding: 60px 0;
+    min-height: 100vh;
+  }
+  /* Linear Noir: near-black canvas, luminance hierarchy, ONE accent */
+  .panel {
+    width: 400px;
+    background: #0f1011;
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 14px;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.55);
+    overflow: hidden;
+  }
+  .header {
+    display: flex; align-items: center; gap: 14px;
+    padding: 14px 16px 12px;
+    border-bottom: 1px solid rgba(255,255,255,0.05);
+  }
+  .stat { display: flex; align-items: baseline; gap: 5px; }
+  .stat .num { font-size: 19px; font-weight: 590; letter-spacing: -0.4px; color: #f7f8f8; }
+  .stat.urgent .num { color: #f5a623; }
+  .stat .lbl { font-size: 10px; font-weight: 510; color: #62666d; text-transform: uppercase; letter-spacing: 0.5px; }
+  .spacer { flex: 1; }
+  .filter {
+    font-size: 11px; font-weight: 510; color: #8a8f98;
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 9999px; padding: 3px 10px;
+    cursor: pointer;
+  }
+  .filter.active { color: #f7f8f8; border-color: rgba(255,255,255,0.16); }
+  .list { padding: 6px; }
+  .group {
+    font-size: 10px; font-weight: 590; color: #62666d;
+    text-transform: uppercase; letter-spacing: 1.1px;
+    padding: 12px 10px 6px;
+    display: flex; align-items: center; gap: 7px;
+  }
+  .group .count {
+    font-weight: 510; color: #8a8f98; font-size: 10px;
+    background: rgba(255,255,255,0.05);
+    padding: 0 6px; border-radius: 9999px; line-height: 16px;
+  }
+  .row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 7px 10px; border-radius: 7px;
+    cursor: pointer;
+  }
+  .row:hover { background: rgba(255,255,255,0.04); }
+  .row .rail {
+    width: 2px; height: 26px; border-radius: 1px;
+    background: rgba(255,255,255,0.10);
+  }
+  .row.urgent .rail { background: #f5a623; box-shadow: 0 0 8px rgba(245,166,35,0.35); }
+  .row.working .rail { background: #5e6ad2; }
+  .row.done .rail { background: #27a644; }
+  .row .name { font-size: 12.5px; font-weight: 510; color: #e2e4e7; letter-spacing: -0.1px; }
+  .row.urgent .name { color: #f7f8f8; }
+  .row .detail { font-size: 10.5px; color: #62666d; font-family: ui-monospace, "SF Mono", Menlo, monospace; margin-top: 1px; }
+  .row .meta { flex: 1; min-width: 0; }
+  .row .meta > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status { display: flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 510; color: #8a8f98; }
+  .status .dot { width: 5px; height: 5px; border-radius: 50%; background: #62666d; }
+  .row.urgent .status { color: #f5a623; }
+  .row.urgent .status .dot { background: #f5a623; }
+  .row.working .status .dot { background: #5e6ad2; animation: pulse 2s infinite; }
+  .row.done .status { color: #27a644; }
+  .row.done .status .dot { background: #27a644; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+  .footer {
+    display: flex; align-items: center;
+    padding: 9px 16px;
+    border-top: 1px solid rgba(255,255,255,0.05);
+    font-size: 10.5px; font-weight: 510; color: #62666d;
+  }
+  .footer .ver { cursor: pointer; } .footer .ver:hover { color: #8a8f98; }
+  .footer .spacer { flex: 1; }
+  .footer .refresh { color: #8a8f98; cursor: pointer; }
+</style>
+</head>
+<body>
+  <div class="panel">
+    <div class="header">
+      <div class="stat urgent"><span class="num">2</span><span class="lbl">need you</span></div>
+      <div class="stat"><span class="num">4</span><span class="lbl">done</span></div>
+      <div class="stat"><span class="num">9</span><span class="lbl">working</span></div>
+      <div class="spacer"></div>
+      <div class="filter">Active</div>
+    </div>
+    <div class="list">
+      <div class="group">Needs You <span class="count">2</span></div>
+      <div class="row urgent">
+        <div class="rail"></div>
+        <div class="meta"><div class="name">misc</div><div class="detail">starting new turn · just now</div></div>
+        <div class="status"><span class="dot"></span>waiting</div>
+      </div>
+      <div class="row urgent">
+        <div class="rail"></div>
+        <div class="meta"><div class="name">auth-service</div><div class="detail">requires input · 2m ago</div></div>
+        <div class="status"><span class="dot"></span>waiting</div>
+      </div>
+      <div class="group">Working <span class="count">9</span></div>
+      <div class="row working">
+        <div class="rail"></div>
+        <div class="meta"><div class="name">build-verify</div><div class="detail">terminal command running · 355s</div></div>
+        <div class="status"><span class="dot"></span></div>
+      </div>
+      <div class="row working">
+        <div class="rail"></div>
+        <div class="meta"><div class="name">eva</div><div class="detail">receiving stream response · just now</div></div>
+        <div class="status"><span class="dot"></span></div>
+      </div>
+      <div class="group">Online <span class="count">12</span></div>
+      <div class="row">
+        <div class="rail"></div>
+        <div class="meta"><div class="name">planner</div><div class="detail">TUI open, idle</div></div>
+        <div class="status"><span class="dot"></span></div>
+      </div>
+      <div class="row">
+        <div class="rail"></div>
+        <div class="meta"><div class="name">data-analyst</div><div class="detail">TUI open, idle · 14m</div></div>
+        <div class="status"><span class="dot"></span></div>
+      </div>
+      <div class="group">Done <span class="count">4</span></div>
+      <div class="row done">
+        <div class="rail"></div>
+        <div class="meta"><div class="name">staging-uat</div><div class="detail">F2 pass · 5m ago</div></div>
+        <div class="status"><span class="dot"></span>3 unread</div>
+      </div>
+    </div>
+    <div class="footer">
+      <span class="ver">v0.2.0</span>
+      <div class="spacer"></div>
+      <span class="refresh">Refresh</span>
+    </div>
+  </div>
+</body>
+</html>
