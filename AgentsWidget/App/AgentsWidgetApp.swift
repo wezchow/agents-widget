@@ -173,6 +173,52 @@ func runInTerminal(_ cmd: String) {
     NSAppleScript(source: apple)?.executeAndReturnError(nil)
 }
 
+/// Focus the ALREADY-OPEN terminal tab hosting the given tty (Codex Micro's
+/// "double-tap brings the window front" behavior). Tries iTerm2 first, then
+/// Terminal.app; returns false when neither has it (caller falls back to
+/// opening a new session).
+func focusTerminalTab(tty: String) -> Bool {
+    let dev = "/dev/" + tty
+    let iTerm = """
+    tell application "iTerm2"
+        repeat with w in windows
+            repeat with t in tabs of w
+                repeat with s in sessions of t
+                    if tty of s is "\(dev)" then
+                        select w
+                        select t
+                        select s
+                        activate
+                        return true
+                    end if
+                end repeat
+            end repeat
+        end repeat
+        return false
+    end tell
+    """
+    if let ok = NSAppleScript(source: iTerm)?.executeAndReturnError(nil),
+       ok.booleanValue { return true }
+    let term = """
+    tell application "Terminal"
+        repeat with w in windows
+            repeat with t in tabs of w
+                if tty of t is "\(dev)" then
+                    set frontmost of w to true
+                    set selected tab of w to t
+                    activate
+                    return true
+                end if
+            end repeat
+        end repeat
+        return false
+    end tell
+    """
+    if let ok = NSAppleScript(source: term)?.executeAndReturnError(nil),
+       ok.booleanValue { return true }
+    return false
+}
+
 // MARK: - Notification throttling & aggregation
 
 /// Coalesce events inside a 5s window: a single event sends as-is; multiple
@@ -373,11 +419,15 @@ final class SeatPoller: ObservableObject {
 
 // MARK: - Views
 
-/// Perform the row's click action: URL → browser; command → Terminal window
+/// Perform the row's click action: URL → browser; a live TUI → focus its
+/// existing terminal tab; otherwise command → new Terminal window
 func performAgentAction(_ agent: AgentSnapshot) {
     if let url = agent.actionURL {
         NSWorkspace.shared.open(url)
-    } else if let cmd = agent.actionCommand {
+        return
+    }
+    if let tty = agent.focusTTY, focusTerminalTab(tty: tty) { return }
+    if let cmd = agent.actionCommand {
         runInTerminal(cmd)
     }
 }

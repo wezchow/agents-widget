@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 Versioning: 0.1.x patch increments during early development;
 minor/major bumps are reserved for real milestones.
 
+## [0.1.14] — 2026-11-30
+
+- Clicking an agent with a live TUI now focuses its EXISTING terminal tab
+  (iTerm2 first, then Terminal.app) instead of opening a new window —
+  the Codex Micro 'bring the window front' behavior. Falls back to the
+  resume-in-new-window action when the TUI has no terminal (or the tab
+  was closed)
+- TUI discovery now records each profile's tty (devname of the kernel
+  controlling-device); claude-code rows get their tty from the session
+  pid the same way
+
 ## [0.1.13] — 2026-11-30
 
 - Codex sandbox filter catches the symlink-resolved form of temp paths:

@@ -28,6 +28,9 @@ struct AgentSnapshot: Identifiable, Equatable {
     /// Click action: URL (opens in browser) or shell command (runs in Terminal); nil = none
     let actionURL: URL?
     let actionCommand: String?
+    /// TTY of the agent's live TUI (e.g. "ttys020") — when present, clicking
+    /// focuses the ALREADY-OPEN terminal tab instead of spawning a new one.
+    let focusTTY: String?
 
     func toSeat() -> SeatSnapshot {
         SeatSnapshot(name: name, team: team, color: color,
@@ -99,7 +102,8 @@ final class ClaudeCodeProvider: Provider {
                       : status == "waiting" ? "waiting for input · \(ageMin)m"
                       : (alive ? "idle · \(ageMin)m" : "process exited"),
                 actionURL: nil,
-                actionCommand: "cd \(shellEscape(cwd)) && claude --resume \(j["sessionId"] as? String ?? "")"))
+                actionCommand: "cd \(shellEscape(cwd)) && claude --resume \(j["sessionId"] as? String ?? "")",
+                focusTTY: HermesProvider.ttyName(pid: pid_t(pid))))
         }
         out.sort { $0.name < $1.name }
         return (agents: out, error: nil)
@@ -215,7 +219,7 @@ final class CodexProvider: Provider {
                     thinking: age < hotWindow,    // still writing within 2min = running
                     unreadDM: 0, needsYou: false,
                     detail: detail,
-                    actionURL: nil, actionCommand: cmd))
+                    actionURL: nil, actionCommand: cmd, focusTTY: nil))
             }
         }
         out.sort { $0.name < $1.name }
@@ -251,8 +255,8 @@ final class HermesProvider: Provider {
     /// TUI set changes at human speed (opening/closing a terminal) — cache the
     /// lsof-based scan for 30s instead of running it every 2s poll
     /// (a full scan costs ~50ms of subprocess work ≈ 12% average CPU at 2s cadence).
-    private static var tuiCache: (at: Date, value: Set<String>)?
-    static func liveTUIProfiles() -> Set<String> {
+    private static var tuiCache: (at: Date, value: [String: String])?
+    static func liveTUIProfiles() -> [String: String] {
         if let cache = tuiCache, Date().timeIntervalSince(cache.at) < 30 {
             return cache.value
         }
@@ -261,15 +265,28 @@ final class HermesProvider: Provider {
         return value
     }
 
-    private static func liveTUIProfilesUncached() -> Set<String> {
+    /// tty name (e.g. "ttys020") for a pid, via the kernel's controlling-device id
+    static func ttyName(pid: Int32) -> String? {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        var kp = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.size
+        guard sysctl(&mib, 4, &kp, &size, nil, 0) == 0, size > 0 else { return nil }
+        let dev = kp.kp_eproc.e_tdev
+        guard dev > 0 else { return nil }
+        guard let name = devname(dev, S_IFCHR) else { return nil }
+        return String(cString: name)
+    }
+
+    private static func liveTUIProfilesUncached() -> [String: String] {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
         var size = 0
-        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return [] }
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return [:] }
         let count = size / MemoryLayout<kinfo_proc>.size
         var procs = [kinfo_proc](repeating: kinfo_proc(), count: count)
-        guard sysctl(&mib, 3, &procs, &size, nil, 0) == 0 else { return [] }
+        guard sysctl(&mib, 3, &procs, &size, nil, 0) == 0 else { return [:] }
         let home = NSHomeDirectory()
         var pids: [Int32] = []
+        var ttyByPid: [Int32: String] = [:]
         let realCount = size / MemoryLayout<kinfo_proc>.size
         for i in 0..<realCount {
             let kp = procs[i]
@@ -279,25 +296,31 @@ final class HermesProvider: Provider {
             guard proc_pidpath(pid, &pathBuf, UInt32(MAXPATHLEN)) > 0 else { continue }
             guard String(cString: pathBuf).hasPrefix(home + "/.hermes/") else { continue }
             pids.append(pid)
+            if let t = ttyName(pid: pid) { ttyByPid[pid] = t }
         }
-        guard !pids.isEmpty else { return [] }
+        guard !pids.isEmpty else { return [:] }
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
         proc.arguments = ["-p", pids.map(String.init).joined(separator: ","), "-Fn", "-w"]
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = FileHandle.nullDevice
-        do { try proc.run() } catch { return [] }
+        do { try proc.run() } catch { return [:] }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         proc.waitUntilExit()
-        guard proc.terminationStatus == 0 else { return [] }
+        guard proc.terminationStatus == 0 else { return [:] }
         let out = String(data: data, encoding: .utf8) ?? ""
         let prefix = home + "/.hermes/profiles/"
-        var result = Set<String>()
+        var pidByProfile: [String: Int32] = [:]
+        var currentPid: Int32 = 0
         var nextIsCwd = false   // the n-line right after fcwd is that process's cwd
         for lineRaw in out.split(separator: "\n") {
             let line = String(lineRaw)
-            if line.hasPrefix("p") { nextIsCwd = false; continue }
+            if line.hasPrefix("p") {
+                currentPid = Int32(line.dropFirst()) ?? 0
+                nextIsCwd = false
+                continue
+            }
             if line.hasPrefix("fcwd") { nextIsCwd = true; continue }
             guard line.hasPrefix("n") else { continue }
             let path = String(line.dropFirst())
@@ -307,7 +330,7 @@ final class HermesProvider: Provider {
                 if path.hasPrefix(prefix) {
                     let rest = String(path.dropFirst(prefix.count))
                     let name = String(rest.split(separator: "/")[0])
-                    if !name.isEmpty { result.insert(name) }
+                    if !name.isEmpty { pidByProfile[name] = pidByProfile[name] ?? currentPid }
                 }
                 continue
             }
@@ -315,9 +338,15 @@ final class HermesProvider: Provider {
             if path.hasPrefix(prefix) {
                 let rest = String(path.dropFirst(prefix.count))
                 if rest.hasSuffix("/logs/agent.log") {
-                    result.insert(String(rest.split(separator: "/")[0]))
+                    let name = String(rest.split(separator: "/")[0])
+                    pidByProfile[name] = pidByProfile[name] ?? currentPid
                 }
             }
+        }
+        // profile → tty of its (first) TUI process
+        var result: [String: String] = [:]
+        for (profile, pid) in pidByProfile {
+            if let t = ttyByPid[pid] { result[profile] = t }
         }
         return result
     }
@@ -329,7 +358,7 @@ final class HermesProvider: Provider {
         }
         var out: [AgentSnapshot] = []
         let now = Date().timeIntervalSince1970
-        let liveTUIs = Self.liveTUIProfiles()
+        let liveTUIs = Self.liveTUIProfiles()   // profile → tty
         for d in dirs.sorted() {
             if let allow = profileNames, !allow.contains(d) { continue }
             let db = profilesRoot + "/" + d + "/state.db"
@@ -339,7 +368,8 @@ final class HermesProvider: Provider {
             // 17% CPU peaks; with the filter the cost is negligible.
             // EXCEPTION: a TUI can sit open-idle for hours without touching its db —
             // those must stay visible (an open TUI is an open agent).
-            let tuiOpen = liveTUIs.contains(d)
+            let tuiTTY = liveTUIs[d]
+            let tuiOpen = tuiTTY != nil
             if !tuiOpen, dbExists,
                let attrs = try? fm.attributesOfItem(atPath: db),
                let mtime = attrs[.modificationDate] as? Date,
@@ -421,7 +451,7 @@ final class HermesProvider: Provider {
                 online: online, thinking: leaseCount > 0,
                 unreadDM: 0, needsYou: online && (turnJustEnded || descSignalsWait),
                 detail: detail,
-                actionURL: nil, actionCommand: cmd))
+                actionURL: nil, actionCommand: cmd, focusTTY: tuiTTY))
         }
         return (agents: out, error: nil)
     }
@@ -445,7 +475,7 @@ final class VirtualOfficeProvider: Provider {
                           online: s.online, thinking: s.thinking,
                           unreadDM: s.unreadDM, needsYou: false,
                           detail: s.team,
-                          actionURL: SettingsStore.officeURL, actionCommand: nil)
+                          actionURL: SettingsStore.officeURL, actionCommand: nil, focusTTY: nil)
         }
         return (agents: agents, error: lastError)
     }
