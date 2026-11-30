@@ -219,6 +219,56 @@ func focusTerminalTab(tty: String) -> Bool {
     return false
 }
 
+// MARK: - Update check
+
+enum UpdateChecker {
+    static let repo = "wezchow/agents-widget"
+
+    static func currentVersion() -> String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+    }
+
+    /// Compare dotted versions; true when remote > local
+    static func isRemoteNewer(remote: String, local: String) -> Bool {
+        func parts(_ s: String) -> [Int] { s.split(separator: ".").map { Int($0) ?? 0 } }
+        let r = parts(remote), l = parts(local)
+        for i in 0..<max(r.count, l.count) {
+            let rv = i < r.count ? r[i] : 0
+            let lv = i < l.count ? l[i] : 0
+            if rv != lv { return rv > lv }
+        }
+        return false
+    }
+
+    /// Fetch the latest release tag from the GitHub API and notify the user.
+    static func check() {
+        let local = currentVersion()
+        guard let url = URL(string: "https://api.github.com/repos/\(repo)/releases/latest") else { return }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 10
+        URLSession.shared.dataTask(with: req) { data, resp, _ in
+            DispatchQueue.main.async {
+                guard (resp as? HTTPURLResponse)?.statusCode == 200, let data,
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let tag = obj["tag_name"] as? String else {
+                    Notifier.shared.post(title: "Update check failed",
+                                         body: "Could not reach github.com — try again later")
+                    return
+                }
+                let remote = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+                if isRemoteNewer(remote: remote, local: local) {
+                    Notifier.shared.post(title: "Update available",
+                                         body: "v\(remote) is out (you run v\(local)) — click to open the release",
+                                         click: Notifier.ClickAction(url: "https://github.com/\(repo)/releases/latest", command: nil))
+                } else {
+                    Notifier.shared.post(title: "Up to date",
+                                         body: "v\(local) is the latest release")
+                }
+            }
+        }.resume()
+    }
+}
+
 // MARK: - Notification throttling & aggregation
 
 /// Coalesce events inside a 5s window: a single event sends as-is; multiple
@@ -779,6 +829,8 @@ struct PopupView: View {
                 Text("·").foregroundStyle(.secondary)
                 Button("Refresh Now") { poller.poll() }.keyboardShortcut("r")
                 Text("·").foregroundStyle(.secondary)
+                Button("Check for Updates") { UpdateChecker.check() }
+                Text("·").foregroundStyle(.secondary)
                 Button("Quit") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
             }
             .padding(8)
@@ -786,6 +838,24 @@ struct PopupView: View {
         .frame(width: panelMetrics.width)
         .onAppear {
             panelMetrics = PopupView.computeMetrics(agents: poller.agents, activeOnly: activeOnly)
+        }
+        .contextMenu {
+            Button {
+                NSWorkspace.shared.open(SettingsStore.officeURL)
+            } label: {
+                Label("Open Web UI", systemImage: "globe")
+            }
+            Button { poller.poll() } label: {
+                Label("Refresh Now", systemImage: "arrow.clockwise")
+            }
+            Divider()
+            Button { UpdateChecker.check() } label: {
+                Label("Check for Updates…", systemImage: "arrow.triangle.2.circlepath")
+            }
+            Divider()
+            Button { NSApplication.shared.terminate(nil) } label: {
+                Label("Quit Agents Widget", systemImage: "power")
+            }.keyboardShortcut("q")
         }
         .buttonStyle(.borderless)
     }
