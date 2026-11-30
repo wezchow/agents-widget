@@ -24,6 +24,21 @@ Escape closes the panel. The top visible row is preselected on open, so
   it previously showed the working count, which read as "N agents need you"
   while actually meaning "N agents are working"
 
+## [0.1.28] — 2026-12-01
+
+Visual identity v3 — hybrid of the two winning sketch directions
+(Linear stats × Raycast glow), user-selected:
+
+- Palette shift: working is now Raycast violet (#8e95ff), done green
+  (#4ade80), needs-you amber (#ffb224) — one color gene running from
+  header numbers through group titles to row dots
+- Header: Linear-style bare tabular numbers + micro uppercase labels,
+  no boxes or icons; the amber stat carries a soft glow halo
+- Row status: Raycast-style glowing dots (halo + pulse when urgent or
+  working, static glow when done) replacing icon badges
+- Panel backdrop: deep near-black gradient (#141519 → #0f1014)
+  replacing the material blur; row glass fills darkened to match
+
 ## [0.1.27] — 2026-11-30
 
 - Scroll bar no longer overlaps content: the roster's right edge now

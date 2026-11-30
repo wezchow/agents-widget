@@ -66,12 +66,12 @@ enum OverallState {
 /// One place for every color/size/radius the UI uses. Semantic, not literal:
 /// consumers reference meaning (needsYou), never hex values.
 enum DS {
-    // Status palette (dark-mode-first, high contrast)
-    static let needsYou = Color(red: 1.00, green: 0.62, blue: 0.10)   // amber
-    static let done     = Color(red: 0.19, green: 0.82, blue: 0.35)   // green
-    static let working  = Color(red: 0.04, green: 0.52, blue: 1.00)   // blue
-    static let idle     = Color.white.opacity(0.85)
-    static let offline  = Color.secondary
+    // Hybrid palette (Linear stats × Raycast glow)
+    static let needsYou = Color(red: 1.00, green: 0.70, blue: 0.14)   // amber #ffb224
+    static let done     = Color(red: 0.29, green: 0.87, blue: 0.50)   // green #4ade80
+    static let working  = Color(red: 0.56, green: 0.58, blue: 1.00)   // violet #8e95ff
+    static let idle     = Color(red: 0.42, green: 0.42, blue: 0.47)   // #6b6b7b
+    static let offline  = Color(red: 0.35, green: 0.35, blue: 0.40)
 
     // Typography scale (compact panel)
     static let titleSize: CGFloat = 12
@@ -962,9 +962,9 @@ struct AgentRow: View {
             ZStack {
                 // glass card: subtle fill + top light seam (liquid-gloss)
                 RoundedRectangle(cornerRadius: DS.rowRadius)
-                    .fill(hovered ? Color.white.opacity(0.10)
-                         : selected ? Color.white.opacity(0.07)
-                         : Color.white.opacity(0.035))
+                    .fill(hovered ? Color.white.opacity(0.055)
+                     : selected ? Color.white.opacity(0.045)
+                     : Color.white.opacity(0.02))
                 RoundedRectangle(cornerRadius: DS.rowRadius)
                     .fill(
                         LinearGradient(colors: [.white.opacity(0.10), .clear],
@@ -1030,28 +1030,26 @@ struct AgentRow: View {
         return DS.offline.opacity(0.3)
     }
 
-    /// Right-side status: icon capsule (SF Symbols), color = state
+    /// Right-side status: Raycast-style glowing dot + micro label
     @ViewBuilder private var statusBadge: some View {
-        if agent.needsYou {
-            Label("needs you", systemImage: "exclamationmark.circle.fill")
-                .font(.system(size: DS.captionSize, weight: .semibold))
-                .foregroundStyle(DS.needsYou)
-        } else if agent.unreadDM > 0 {
-            Label("\(agent.unreadDM)", systemImage: "checkmark.circle.fill")
-                .font(.system(size: DS.captionSize, weight: .semibold))
-                .foregroundStyle(DS.done)
-        } else if agent.thinking {
-            HStack(spacing: 3) {
-                ThinkingDots()
-                Text("working").font(.system(size: DS.captionSize)).foregroundStyle(DS.working)
+        HStack(spacing: 4) {
+            GlowDot(color: badgeColor, pulsing: agent.needsYou || agent.thinking)
+            if agent.needsYou {
+                Text("waiting").font(.system(size: DS.captionSize, weight: .semibold)).foregroundStyle(DS.needsYou)
+            } else if agent.unreadDM > 0 {
+                Text("\(agent.unreadDM)").font(.system(size: DS.captionSize, weight: .semibold)).foregroundStyle(DS.done)
+            } else if agent.thinking {
+                Text("working").font(.system(size: DS.captionSize, weight: .medium)).foregroundStyle(DS.working)
             }
-        } else if agent.online {
-            Image(systemName: "circle")
-                .font(.system(size: 8)).foregroundStyle(DS.idle.opacity(0.5))
-        } else {
-            Image(systemName: "powersleep")
-                .font(.system(size: 9)).foregroundStyle(DS.offline.opacity(0.5))
         }
+    }
+
+    private var badgeColor: Color {
+        if agent.needsYou { return DS.needsYou }
+        if agent.unreadDM > 0 { return DS.done }
+        if agent.thinking { return DS.working }
+        if agent.online { return DS.idle }
+        return DS.offline.opacity(0.6)
     }
 }
 
@@ -1065,6 +1063,28 @@ enum HiddenAgents {
         var s = Set(UserDefaults.standard.string(forKey: "hiddenAgents")?.split(separator: "\u{1f}").map(String.init) ?? [])
         if s.contains(id) { s.remove(id) } else { s.insert(id) }
         UserDefaults.standard.set(s.joined(separator: "\u{1f}"), forKey: "hiddenAgents")
+    }
+}
+
+/// Raycast-style status dot with a soft glow halo and optional pulse.
+/// Stateless TimelineView — immune to row rebuilds.
+struct GlowDot: View {
+    let color: Color
+    var pulsing: Bool = false
+    var size: CGFloat = 6
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.06, paused: !pulsing)) { context in
+            let phase = pulsing
+                ? (sin(context.date.timeIntervalSinceReferenceDate * 3.7) + 1) / 2
+                : 1.0
+            Circle()
+                .fill(color)
+                .frame(width: size, height: size)
+                .shadow(color: color.opacity(0.65 * phase), radius: 4.5)
+                .opacity(0.45 + 0.55 * phase)
+        }
+        .frame(width: size + 8, height: size + 8)  // room for the halo
     }
 }
 
@@ -1187,25 +1207,13 @@ struct PopupView: View {
     var body: some View {
         VStack(spacing: 0) {
             // Header: attention dashboard (numbers with semantic colors)
-            HStack(spacing: 12) {
-                HStack(spacing: 3) {
-                    Image(systemName: "exclamationmark.circle.fill").font(.system(size: 10))
-                        .foregroundStyle(DS.needsYou)
-                    Text("\(poller.agents.filter { $0.needsYou }.count)")
-                        .font(.system(size: DS.titleSize + 1, weight: .heavy, design: .rounded)).foregroundStyle(DS.needsYou)
-                }
-                HStack(spacing: 3) {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 10))
-                        .foregroundStyle(DS.done)
-                    Text("\(poller.agents.filter { !$0.needsYou && $0.unreadDM > 0 }.count)")
-                        .font(.system(size: DS.titleSize, weight: .semibold, design: .rounded)).foregroundStyle(DS.done)
-                }
-                HStack(spacing: 3) {
-                    Image(systemName: "brain").font(.system(size: 10))
-                        .foregroundStyle(DS.working)
-                    Text("\(poller.agents.filter { $0.thinking }.count)")
-                        .font(.system(size: DS.titleSize, weight: .semibold, design: .rounded)).foregroundStyle(DS.working)
-                }
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                headerStat(count: poller.agents.filter { $0.needsYou }.count,
+                           label: "need you", color: DS.needsYou, glow: true)
+                headerStat(count: poller.agents.filter { !$0.needsYou && $0.unreadDM > 0 }.count,
+                           label: "done", color: DS.done)
+                headerStat(count: poller.agents.filter { $0.thinking }.count,
+                           label: "working", color: DS.working)
                 Spacer()
                 if !poller.connected {
                     Label(poller.lastError ?? "offline", systemImage: "exclamationmark.triangle.fill")
@@ -1260,7 +1268,11 @@ struct PopupView: View {
             .padding(8)
         }
         .frame(width: panelMetrics.width)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .background(
+            LinearGradient(colors: [Color(red: 0.078, green: 0.082, blue: 0.098),
+                                    Color(red: 0.059, green: 0.063, blue: 0.078)],
+                           startPoint: .top, endPoint: .bottom)
+        )
         .onAppear {
             panelMetrics = PopupView.computeMetrics(agents: poller.agents, activeOnly: activeOnly)
             PanelSelection.shared.update(rows: flatRows)
@@ -1326,6 +1338,22 @@ struct PopupView: View {
 
     static var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+    }
+
+    /// Linear-style stat: bare tabular number + micro label, optional glow
+    @ViewBuilder private func headerStat(count: Int, label: String, color: Color, glow: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text("\(count)")
+                .font(.system(size: 19, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(color)
+                .shadow(color: glow ? color.opacity(0.55) : .clear, radius: 6)
+            Text(label)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(Color(white: 0.42))
+                .textCase(.uppercase)
+                .tracking(0.6)
+        }
     }
 
     /// Group header: chevron + title + count capsule (color = group semantics)
