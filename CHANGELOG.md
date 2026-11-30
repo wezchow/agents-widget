@@ -24,6 +24,20 @@ Escape closes the panel. The top visible row is preselected on open, so
   it previously showed the working count, which read as "N agents need you"
   while actually meaning "N agents are working"
 
+## [0.1.21] — 2026-11-30
+
+Coherence pass (user review): the panel still carried the old inline
+Settings section after Preferences became its own window in 0.1.18 —
+two competing settings surfaces.
+
+- Panel's inline Settings disclosure removed; the panel is now purely
+  the read-only roster + active-only filter + version/refresh footer
+- Panel-whitespace context menu removed (duplicate of the icon's
+  right-click menu) — one entry point per action
+- Footer simplified: version (click → releases) + Refresh; Open Web UI,
+  Check for Updates, Quit live in the icon's right-click menu only
+- Orphaned state and dead save() cleaned up
+
 ## [0.1.20] — 2026-11-30
 
 - Fix: the status icon could vanish entirely. Its creation hung off a

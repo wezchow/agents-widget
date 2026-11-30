@@ -448,7 +448,7 @@ final class PreferencesWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-/// The settings UI, standalone (formerly the panel's disclosure section)
+/// The settings UI, standalone (opened from the icon's right-click menu)
 struct PreferencesView: View {
     @ObservedObject var poller: SeatPoller
     @AppStorage("srcVirtualOffice") private var srcVirtualOffice = false
@@ -551,6 +551,7 @@ struct PreferencesView: View {
         saveNote = "Saved \(Date().formatted(.dateTime.hour().minute().second()))"
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { saveNote = "" }
     }
+
 }
 
 /// Panel content host for the popover
@@ -1012,15 +1013,7 @@ struct PopupView: View {
     /// Off by default: an external HTTP source needs the user to have a matching
     /// service and configure its endpoint. The three local sources are
     /// discovered automatically, so they default on.
-    @AppStorage("srcVirtualOffice") private var srcVirtualOffice = false
-    @AppStorage("srcClaudeCode") private var srcClaudeCode = true
-    @AppStorage("srcCodex") private var srcCodex = true
-    @AppStorage("srcHermes") private var srcHermes = true
-    @AppStorage("notifyDM") private var notifyDM = true
-    @AppStorage("notifyThinkingStart") private var notifyThinkingStart = false
-    @AppStorage("notifyThinkingEnd") private var notifyThinkingEnd = false
     @AppStorage("notifyPresence") private var notifyPresence = false
-    @State private var showSettings = false
     /// Defaults to true: when opening the panel you usually care about who is
     /// actually working (31/37 local hermes profiles are stale — don't drown them)
     /// Defaults to false: every open TUI/session stays visible — an idle agent you
@@ -1036,12 +1029,6 @@ struct PopupView: View {
         if s.contains(team) { s.remove(team) } else { s.insert(team) }
         collapsedTeamsRaw = s.joined(separator: "\u{1f}")
     }
-    @State private var endpointText: String = UserDefaults.standard.string(forKey: "endpoint")
-        ?? SettingsStore.defaultEndpoint
-    @State private var officeText: String = UserDefaults.standard.string(forKey: "officeURL")
-        ?? SettingsStore.defaultOffice
-    @State private var saveNote = ""
-    @State private var launchOn = SMAppService.mainApp.status == .enabled
 
     init(poller: SeatPoller) {
         self.poller = poller
@@ -1115,92 +1102,12 @@ struct PopupView: View {
 
             Divider()
 
-            // Settings
-            VStack(alignment: .leading, spacing: 4) {
-                DisclosureGroup("Settings", isExpanded: $showSettings) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Data source (compact JSON)").font(.system(size: 10)).foregroundStyle(.secondary)
-                            HStack {
-                                TextField("", text: $endpointText).font(.system(size: 10, design: .monospaced))
-                                    .textFieldStyle(.roundedBorder)
-                                Button("Save") { save() }.font(.system(size: 10))
-                            }
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Full UI URL").font(.system(size: 10)).foregroundStyle(.secondary)
-                            HStack {
-                                TextField("", text: $officeText).font(.system(size: 10, design: .monospaced))
-                                    .textFieldStyle(.roundedBorder)
-                                Button("Save") { save() }.font(.system(size: 10))
-                            }
-                        }
-                        Divider()
-                        Text("Sources").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
-                        Toggle("Custom HTTP source (compact)", isOn: $srcVirtualOffice).font(.system(size: 11))
-                            .onChange(of: srcVirtualOffice) { _, on in poller.useVirtualOffice = on }
-                        Toggle("Claude Code (local)", isOn: $srcClaudeCode).font(.system(size: 11))
-                            .onChange(of: srcClaudeCode) { _, on in poller.useClaudeCode = on }
-                        Toggle("Codex (local)", isOn: $srcCodex).font(.system(size: 11))
-                            .onChange(of: srcCodex) { _, on in poller.useCodex = on }
-                        Toggle("Hermes (local)", isOn: $srcHermes).font(.system(size: 11))
-                            .onChange(of: srcHermes) { _, on in poller.useHermes = on }
-                        Divider()
-                        Toggle("Notify: new messages", isOn: $notifyDM).font(.system(size: 11))
-                        Toggle("Notify: work started", isOn: $notifyThinkingStart).font(.system(size: 11))
-                        Toggle("Notify: work finished", isOn: $notifyThinkingEnd).font(.system(size: 11))
-                        Toggle("Notify: presence changes", isOn: $notifyPresence).font(.system(size: 11))
-                        HStack {
-                            Spacer()
-                            Button("Send test notification") {
-                                Notifier.shared.post(title: "Test notification",
-                                    body: "If you can read this and click it, notifications work",
-                                    click: Notifier.ClickAction(url: SettingsStore.officeURL.absoluteString, command: nil))
-                            }.font(.system(size: 10))
-                        }
-                        let hiddenList = UserDefaults.standard.string(forKey: "hiddenAgents")?
-                            .split(separator: "\u{1f}").map(String.init) ?? []
-                        if !hiddenList.isEmpty {
-                            Divider()
-                            Text("Hidden agents (click to unhide)").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
-                            ForEach(hiddenList, id: \.self) { hid in
-                                Button(hid) {
-                                    HiddenAgents.toggle(hid)
-                                    poller.poll()
-                                }.font(.system(size: 10)).foregroundStyle(.secondary)
-                            }
-                        }
-                        if SettingsStore.isBundled {
-                            Divider()
-                            Toggle("Launch at login", isOn: $launchOn).font(.system(size: 11))
-                                .onChange(of: launchOn) { _, on in setAutoLaunch(on) }
-                        } else {
-                            Text("Bare SPM process: notifications/auto-launch unavailable — build an .app with scripts/build-app.sh").font(.system(size: 9)).foregroundStyle(.secondary)
-                        }
-                        if !saveNote.isEmpty {
-                            Text(saveNote).font(.system(size: 10)).foregroundStyle(saveNote.hasPrefix("Saved") ? .green : .orange)
-                        }
-                    }
-                    .padding(.top, 4)
-                }
-                .font(.system(size: 11))
-            }
-            .padding(.horizontal, 10).padding(.vertical, 6)
-
-            Divider()
-
             HStack {
-                Button("Open Web UI") { NSWorkspace.shared.open(SettingsStore.officeURL) }
-                Spacer()
                 Button("v\(Self.appVersion)") {
                     NSWorkspace.shared.open(URL(string: "https://github.com/wezchow/agents-widget/releases")!)
                 }.foregroundStyle(.secondary)
-                Text("·").foregroundStyle(.secondary)
+                Spacer()
                 Button("Refresh Now") { poller.poll() }.keyboardShortcut("r")
-                Text("·").foregroundStyle(.secondary)
-                Button("Check for Updates") { UpdateChecker.check() }
-                Text("·").foregroundStyle(.secondary)
-                Button("Quit") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
             }
             .padding(8)
         }
@@ -1218,50 +1125,9 @@ struct PopupView: View {
         .onChange(of: collapsedTeamsRaw) { _, _ in
             PanelSelection.shared.update(rows: flatRows)
         }
-        .contextMenu {
-            Button {
-                NSWorkspace.shared.open(SettingsStore.officeURL)
-            } label: {
-                Label("Open Web UI", systemImage: "globe")
-            }
-            Button { poller.poll() } label: {
-                Label("Refresh Now", systemImage: "arrow.clockwise")
-            }
-            Divider()
-            Button { UpdateChecker.check() } label: {
-                Label("Check for Updates…", systemImage: "arrow.triangle.2.circlepath")
-            }
-            Divider()
-            Button { NSApplication.shared.terminate(nil) } label: {
-                Label("Quit Agents Widget", systemImage: "power")
-            }.keyboardShortcut("q")
-        }
         .buttonStyle(.borderless)
     }
 
-    private func save() {
-        guard let u = URL(string: endpointText), u.scheme != nil else {
-            saveNote = "Invalid endpoint"; return
-        }
-        UserDefaults.standard.set(endpointText, forKey: "endpoint")
-        poller.setEndpoint(u)
-        guard let o = URL(string: officeText), o.scheme != nil else {
-            saveNote = "Invalid office URL"; return
-        }
-        UserDefaults.standard.set(officeText, forKey: "officeURL")
-        saveNote = "Saved \(Date().formatted(.dateTime.hour().minute().second()))"
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { saveNote = "" }
-    }
-
-    private func setAutoLaunch(_ on: Bool) {
-        do {
-            if on { try SMAppService.mainApp.register() }
-            else { try SMAppService.mainApp.unregister() }
-        } catch {
-            saveNote = "Auto-launch failed: \(error.localizedDescription)"
-            launchOn = SMAppService.mainApp.status == .enabled
-        }
-    }
 
     var summaryText: String {
         let online = poller.agents.filter(\.online).count
