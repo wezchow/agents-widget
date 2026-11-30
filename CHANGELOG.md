@@ -22,6 +22,19 @@ minor/major bumps are reserved for real milestones.
   trapping, so a future provider bug degrades to one merged row rather
   than a dead menu bar app
 
+## [0.1.15] — 2026-11-30
+
+- Right-click context menu on every agent row:
+  - Focus Terminal (when a live TUI exists)
+  - Resume in New Window (the old left-click fallback, explicit)
+  - Open Working Directory (Finder)
+  - Copy Session ID
+  - Hide This Agent (per-agent visibility, persisted; managed under
+    Settings → Hidden agents, click to unhide)
+- AgentSnapshot carries sessionId and workingDir for the menu actions
+- AppleScript errors from terminal focus are now printed instead of
+  silently swallowed (TCC permission denials were invisible)
+
 ## [0.1.14] — 2026-11-30
 
 - Clicking an agent with a live TUI now focuses its EXISTING terminal tab

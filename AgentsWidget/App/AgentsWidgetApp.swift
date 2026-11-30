@@ -441,6 +441,7 @@ func performAgentAction(_ agent: AgentSnapshot) {
 
 struct AgentRow: View {
     let agent: AgentSnapshot
+    var onSettingsChanged: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 8) {
@@ -479,6 +480,57 @@ struct AgentRow: View {
             if h { NSCursor.pointingHand.push() } else { NSCursor.pop() }
         }
         .onTapGesture { performAgentAction(agent) }
+        .contextMenu {
+            if agent.focusTTY != nil {
+                Button {
+                    _ = focusTerminalTab(tty: agent.focusTTY!)
+                } label: {
+                    Label("Focus Terminal", systemImage: "rectangle.on.rectangle")
+                }
+            }
+            if agent.actionCommand != nil {
+                Button {
+                    runInTerminal(agent.actionCommand!)
+                } label: {
+                    Label("Resume in New Window", systemImage: "macwindow.and.arrow.forward.rectangle")
+                }
+            }
+            if let dir = agent.workingDir {
+                Button {
+                    NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: dir)
+                } label: {
+                    Label("Open Working Directory", systemImage: "folder")
+                }
+            }
+            if let sid = agent.sessionId {
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(sid, forType: .string)
+                } label: {
+                    Label("Copy Session ID", systemImage: "doc.on.doc")
+                }
+            }
+            Divider()
+            Button {
+                HiddenAgents.toggle(agent.id)
+                onSettingsChanged()
+            } label: {
+                Label("Hide This Agent", systemImage: "eye.slash")
+            }
+        }
+    }
+}
+
+/// Hidden-agent roster persisted in UserDefaults (right-click → Hide).
+/// Stored as a joined string (same light pattern as collapsed teams).
+enum HiddenAgents {
+    static func contains(_ id: String) -> Bool {
+        Set(UserDefaults.standard.string(forKey: "hiddenAgents")?.split(separator: "\u{1f}").map(String.init) ?? []).contains(id)
+    }
+    static func toggle(_ id: String) {
+        var s = Set(UserDefaults.standard.string(forKey: "hiddenAgents")?.split(separator: "\u{1f}").map(String.init) ?? [])
+        if s.contains(id) { s.remove(id) } else { s.insert(id) }
+        UserDefaults.standard.set(s.joined(separator: "\u{1f}"), forKey: "hiddenAgents")
     }
 }
 
@@ -626,7 +678,7 @@ struct PopupView: View {
                                     .background(Capsule().fill(.orange))
                             }
                             Spacer()
-                            Text("\(visibleAgents(teamAgents).count)/\(teamAgents.count)")
+                            Text("\(visibleAgents(teamAgents).count)/\(teamAgents.filter { !HiddenAgents.contains($0.id) }.count)")
                                 .font(.system(size: 9)).foregroundStyle(.tertiary)
                         }
                         .padding(.horizontal, 10).padding(.top, 6)
@@ -634,7 +686,7 @@ struct PopupView: View {
                         .onTapGesture { toggleCollapse(team) }
                         if !collapsedTeams.contains(team) {
                             ForEach(sortedAgents(visibleAgents(teamAgents))) { agent in
-                                AgentRow(agent: agent)
+                                AgentRow(agent: agent) { poller.poll() }
                             }
                         }
                     }
@@ -686,6 +738,18 @@ struct PopupView: View {
                                     body: "If you can read this and click it, notifications work",
                                     click: Notifier.ClickAction(url: SettingsStore.officeURL.absoluteString, command: nil))
                             }.font(.system(size: 10))
+                        }
+                        let hiddenList = UserDefaults.standard.string(forKey: "hiddenAgents")?
+                            .split(separator: "\u{1f}").map(String.init) ?? []
+                        if !hiddenList.isEmpty {
+                            Divider()
+                            Text("Hidden agents (click to unhide)").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
+                            ForEach(hiddenList, id: \.self) { hid in
+                                Button(hid) {
+                                    HiddenAgents.toggle(hid)
+                                    poller.poll()
+                                }.font(.system(size: 10)).foregroundStyle(.secondary)
+                            }
                         }
                         if SettingsStore.isBundled {
                             Divider()
@@ -773,10 +837,10 @@ struct PopupView: View {
     }
 
     /// activeOnly mode: show only agents that need you, have something to read,
-    /// or are working
+    /// or are working. Hidden agents (right-click → Hide) never show.
     private func visibleAgents(_ all: [AgentSnapshot]) -> [AgentSnapshot] {
-        guard activeOnly else { return all }
-        return all.filter { $0.thinking || $0.unreadDM > 0 || $0.needsYou }
+        all.filter { !HiddenAgents.contains($0.id) }
+           .filter { !activeOnly || $0.thinking || $0.unreadDM > 0 || $0.needsYou }
     }
 
     /// Cached panel metrics — recomputing frame sizes from @Published data on

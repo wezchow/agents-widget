@@ -35,6 +35,10 @@ struct AgentSnapshot: Identifiable, Equatable {
     /// TTY of the agent's live TUI (e.g. "ttys020") — when present, clicking
     /// focuses the ALREADY-OPEN terminal tab instead of spawning a new one.
     let focusTTY: String?
+    /// Session id for copy-to-clipboard and resume (nil when not applicable)
+    let sessionId: String?
+    /// Working directory for reveal-in-Finder (nil when unknown)
+    let workingDir: String?
 
     func toSeat() -> SeatSnapshot {
         SeatSnapshot(name: name, team: team, color: color,
@@ -113,7 +117,8 @@ final class ClaudeCodeProvider: Provider {
                       : (alive ? "idle · \(ageMin)m" : "process exited"),
                 actionURL: nil,
                 actionCommand: "cd \(shellEscape(cwd)) && claude --resume \(j["sessionId"] as? String ?? "")",
-                focusTTY: HermesProvider.ttyName(pid: pid_t(pid))))
+                focusTTY: HermesProvider.ttyName(pid: pid_t(pid)),
+                sessionId: j["sessionId"] as? String, workingDir: cwd))
         }
         out.sort { $0.name < $1.name }
         return (agents: out, error: nil)
@@ -235,7 +240,8 @@ final class CodexProvider: Provider {
                     thinking: age < hotWindow,    // still writing within 2min = running
                     unreadDM: 0, needsYou: false,
                     detail: detail,
-                    actionURL: nil, actionCommand: cmd, focusTTY: nil))
+                    actionURL: nil, actionCommand: cmd, focusTTY: nil,
+                    sessionId: sessionId, workingDir: cwd))
             }
         }
         out.sort { $0.name < $1.name }
@@ -468,7 +474,9 @@ final class HermesProvider: Provider {
                 online: online, thinking: leaseCount > 0,
                 unreadDM: 0, needsYou: online && (turnJustEnded || descSignalsWait),
                 detail: detail,
-                actionURL: nil, actionCommand: cmd, focusTTY: tuiTTY))
+                actionURL: nil, actionCommand: cmd, focusTTY: tuiTTY,
+                sessionId: lastSessionId.isEmpty ? nil : lastSessionId,
+                workingDir: lastCwd.isEmpty ? nil : lastCwd))
         }
         return (agents: out, error: nil)
     }
@@ -493,7 +501,8 @@ final class VirtualOfficeProvider: Provider {
                           online: s.online, thinking: s.thinking,
                           unreadDM: s.unreadDM, needsYou: false,
                           detail: s.team,
-                          actionURL: SettingsStore.officeURL, actionCommand: nil, focusTTY: nil)
+                          actionURL: SettingsStore.officeURL, actionCommand: nil, focusTTY: nil,
+                          sessionId: nil, workingDir: nil)
         }
         return (agents: agents, error: lastError)
     }
