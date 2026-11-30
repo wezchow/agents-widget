@@ -28,6 +28,20 @@ minor/major bumps are reserved for real milestones.
   the same workspace name no longer crash the panel (duplicate
   SwiftUI ForEach id). Found and fixed by the iteration loop
 
+## [0.1.18] — 2026-11-30
+
+Native menu-bar semantics (user request) — replaced SwiftUI's MenuBarExtra
+with a manual NSStatusItem so the icon can distinguish mouse buttons:
+
+- LEFT-click on the icon: the agent panel (NSPopover, same UI)
+- RIGHT-click on the icon: traditional NSMenu — Open Web UI / Refresh Now
+  / Preferences… / Check for Updates… / Quit Agents Widget
+- Preferences moved OUT of the panel into a standalone window (opened
+  from the right-click menu; Sources / Endpoints / Notifications / General
+  incl. test notification, hidden-agent management, launch-at-login)
+- The panel is now read-only roster + per-row context menus — cleaner
+  separation of glance vs configure
+
 ## [0.1.17] — 2026-11-30
 
 - Footer 'Check for Updates': GitHub API latest-release lookup with

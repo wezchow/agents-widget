@@ -2,6 +2,7 @@
 // Sources: local agent runtimes (Claude Code / Codex / Hermes) + Virtual Office server (read-only)
 // v0.6: transition notifications with throttling, in-panel settings, .app packaging, auto-launch (SMAppService)
 import SwiftUI
+import Combine
 import UserNotifications
 import ServiceManagement
 
@@ -217,6 +218,258 @@ func focusTerminalTab(tty: String) -> Bool {
     if let ok = NSAppleScript(source: term)?.executeAndReturnError(nil),
        ok.booleanValue { return true }
     return false
+}
+
+// MARK: - Status bar controller (left-click = panel popover, right-click = menu)
+
+/// Manual NSStatusItem ownership. Replaces SwiftUI's MenuBarExtra so the icon
+/// can behave like a native menu-bar app: LEFT-click toggles the SwiftUI panel
+/// (hosted in an NSPopover), RIGHT-click opens a traditional NSMenu —
+//  MenuBarExtra cannot distinguish mouse buttons.
+final class StatusBarController: NSObject, NSPopoverDelegate {
+    static let shared = StatusBarController()
+    var statusItem: NSStatusItem!
+    private var popover: NSPopover!
+    private var eventMonitor: Any?
+
+    func setup() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+
+        let icon = NSHostingView(rootView: StatusBarRoot())
+        if let button = statusItem.button {
+            button.addSubview(icon)
+            icon.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                icon.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+                icon.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+                icon.topAnchor.constraint(equalTo: button.topAnchor),
+                icon.bottomAnchor.constraint(equalTo: button.bottomAnchor),
+            ])
+            button.action = #selector(statusItemClicked)
+            button.target = self
+            button.sendAction(on: [.leftMouseDown, .rightMouseDown, .otherMouseDown])
+        }
+
+        popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(rootView: PopupRoot())
+        popover.delegate = self
+
+        eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            self?.popover.close()
+        }
+    }
+
+    /// Toggle from the status button click; route right-clicks to the menu
+    @objc func statusItemClicked() {
+        if let event = NSApp.currentEvent, event.type == .rightMouseDown || event.type == .otherMouseDown {
+            showMenu()
+        } else {
+            togglePanel()
+        }
+    }
+
+    func togglePanel() {
+        if popover.isShown { popover.close() }
+        else if let button = statusItem.button {
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            popover.contentViewController?.view.window?.makeKey()
+        }
+    }
+
+    private func showMenu() {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Open Web UI", action: #selector(openWebUI), keyEquivalent: "")
+        menu.addItem(withTitle: "Refresh Now", action: #selector(refreshNow), keyEquivalent: "r")
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(withTitle: "Preferences…", action: #selector(openPreferences), keyEquivalent: ",")
+        menu.addItem(withTitle: "Check for Updates…", action: #selector(checkUpdates), keyEquivalent: "")
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(withTitle: "Quit Agents Widget", action: #selector(quitApp), keyEquivalent: "q")
+        for item in menu.items { item.target = self }
+        if let button = statusItem.button {
+            statusItem.menu = menu
+            button.performClick(nil)
+            // restore after the menu closes so left-click works again
+            statusItem.menu = nil
+        }
+    }
+
+    @objc private func openPreferences() { PreferencesWindowController.shared.show() }
+
+    @objc private func openWebUI() { NSWorkspace.shared.open(SettingsStore.officeURL) }
+    @objc private func refreshNow() { NotificationCenter.default.post(name: .requestPoll, object: nil) }
+    @objc private func checkUpdates() { UpdateChecker.check() }
+    @objc private func quitApp() { NSApplication.shared.terminate(nil) }
+}
+
+extension Notification.Name {
+    static let requestPoll = Notification.Name("AgentsWidgetRequestPoll")
+}
+
+/// The SwiftUI icon shown in the menu bar (observable, driven by the poller)
+struct StatusBarRoot: View {
+    @ObservedObject var poller = StatusBarState.shared
+    var body: some View {
+        StatusBarIcon(state: poller.overall,
+                     unread: poller.agents.reduce(0) { $0 + $1.unreadDM },
+                     thinkingCount: poller.agents.filter(\.thinking).count)
+            .padding(.horizontal, 2)
+    }
+}
+
+/// Small observable the App keeps in sync for the status-bar icon
+final class StatusBarState: ObservableObject {
+    static let shared = StatusBarState()
+    @Published var agents: [AgentSnapshot] = []
+    @Published var overall: OverallState = .allOffline
+}
+
+/// Standalone Preferences window (opened from the icon's right-click menu)
+final class PreferencesWindowController: NSObject, NSWindowDelegate {
+    static let shared = PreferencesWindowController()
+    private var window: NSWindow?
+
+    func show() {
+        if let w = window {
+            w.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let w = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 480),
+            styleMask: [.titled, .closable],
+            backing: .buffered, defer: false)
+        w.title = "Preferences"
+        w.isReleasedWhenClosed = false
+        w.delegate = self
+        w.contentView = NSHostingView(rootView: PreferencesView(poller: LivePollerHolder.poller))
+        w.center()
+        w.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        window = w
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        window = nil   // rebuild with fresh state next time
+    }
+}
+
+/// The settings UI, standalone (formerly the panel's disclosure section)
+struct PreferencesView: View {
+    @ObservedObject var poller: SeatPoller
+    @AppStorage("srcVirtualOffice") private var srcVirtualOffice = false
+    @AppStorage("srcClaudeCode") private var srcClaudeCode = true
+    @AppStorage("srcCodex") private var srcCodex = true
+    @AppStorage("srcHermes") private var srcHermes = true
+    @AppStorage("notifyDM") private var notifyDM = true
+    @AppStorage("notifyThinkingStart") private var notifyThinkingStart = false
+    @AppStorage("notifyThinkingEnd") private var notifyThinkingEnd = false
+    @AppStorage("notifyPresence") private var notifyPresence = false
+    @State private var endpointText: String = UserDefaults.standard.string(forKey: "endpoint")
+        ?? SettingsStore.defaultEndpoint
+    @State private var officeText: String = UserDefaults.standard.string(forKey: "officeURL")
+        ?? SettingsStore.defaultOffice
+    @State private var saveNote = ""
+    @State private var launchOn = SMAppService.mainApp.status == .enabled
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Sources").font(.system(size: 12, weight: .bold))
+                Toggle("Claude Code (local)", isOn: $srcClaudeCode).font(.system(size: 12))
+                    .onChange(of: srcClaudeCode) { _, on in poller.useClaudeCode = on }
+                Toggle("Codex (local)", isOn: $srcCodex).font(.system(size: 12))
+                    .onChange(of: srcCodex) { _, on in poller.useCodex = on }
+                Toggle("Hermes (local)", isOn: $srcHermes).font(.system(size: 12))
+                    .onChange(of: srcHermes) { _, on in poller.useHermes = on }
+                Toggle("Custom HTTP source (compact)", isOn: $srcVirtualOffice).font(.system(size: 12))
+                    .onChange(of: srcVirtualOffice) { _, on in poller.useVirtualOffice = on }
+                Divider()
+                Text("Endpoints").font(.system(size: 12, weight: .bold))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Data source (compact JSON)").font(.system(size: 11)).foregroundStyle(.secondary)
+                    TextField("", text: $endpointText).font(.system(size: 11, design: .monospaced))
+                        .textFieldStyle(.roundedBorder)
+                    Text("Full UI URL").font(.system(size: 11)).foregroundStyle(.secondary)
+                    TextField("", text: $officeText).font(.system(size: 11, design: .monospaced))
+                        .textFieldStyle(.roundedBorder)
+                    Button("Save") { save() }.font(.system(size: 11))
+                }
+                Divider()
+                Text("Notifications").font(.system(size: 12, weight: .bold))
+                Toggle("New messages", isOn: $notifyDM).font(.system(size: 12))
+                Toggle("Work started", isOn: $notifyThinkingStart).font(.system(size: 12))
+                Toggle("Work finished", isOn: $notifyThinkingEnd).font(.system(size: 12))
+                Toggle("Presence changes", isOn: $notifyPresence).font(.system(size: 12))
+                HStack {
+                    Spacer()
+                    Button("Send test notification") {
+                        Notifier.shared.post(title: "Test notification",
+                            body: "If you can read this and click it, notifications work",
+                            click: Notifier.ClickAction(url: SettingsStore.officeURL.absoluteString, command: nil))
+                    }.font(.system(size: 11))
+                }
+                Divider()
+                Text("General").font(.system(size: 12, weight: .bold))
+                if SettingsStore.isBundled {
+                    Toggle("Launch at login", isOn: $launchOn).font(.system(size: 12))
+                        .onChange(of: launchOn) { _, on in
+                            do {
+                                if on { try SMAppService.mainApp.register() }
+                                else { try SMAppService.mainApp.unregister() }
+                            } catch {
+                                saveNote = "Auto-launch failed: \(error.localizedDescription)"
+                                launchOn = SMAppService.mainApp.status == .enabled
+                            }
+                        }
+                }
+                let hiddenList = UserDefaults.standard.string(forKey: "hiddenAgents")?
+                    .split(separator: "\u{1f}").map(String.init) ?? []
+                if !hiddenList.isEmpty {
+                    Text("Hidden agents (click to unhide)").font(.system(size: 11, weight: .bold)).foregroundStyle(.secondary)
+                    ForEach(hiddenList, id: \.self) { hid in
+                        Button(hid) {
+                            HiddenAgents.toggle(hid)
+                            poller.poll()
+                        }.font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                }
+                if !saveNote.isEmpty {
+                    Text(saveNote).font(.system(size: 11)).foregroundStyle(saveNote.hasPrefix("Saved") ? .green : .orange)
+                }
+                Spacer(minLength: 8)
+            }
+            .padding(16)
+        }
+        .frame(width: 420, height: 480)
+    }
+
+    private func save() {
+        guard let u = URL(string: endpointText), u.scheme != nil else {
+            saveNote = "Invalid endpoint"; return
+        }
+        UserDefaults.standard.set(endpointText, forKey: "endpoint")
+        poller.setEndpoint(u)
+        guard let o = URL(string: officeText), o.scheme != nil else {
+            saveNote = "Invalid office URL"; return
+        }
+        UserDefaults.standard.set(officeText, forKey: "officeURL")
+        saveNote = "Saved \(Date().formatted(.dateTime.hour().minute().second()))"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { saveNote = "" }
+    }
+}
+
+/// Panel content host for the popover
+struct PopupRoot: View {
+    @ObservedObject var poller = StatusBarState.shared
+    var body: some View {
+        PopupView(poller: LivePollerHolder.poller)
+    }
+}
+
+enum LivePollerHolder {
+    static var poller: SeatPoller!
 }
 
 // MARK: - Update check
@@ -999,21 +1252,30 @@ struct AgentsWidgetApp: App {
         }
         p.start()
         Notifier.shared.bootstrap()
+        LivePollerHolder.poller = p
+        // Mirror poller state into the status-bar icon observable
+        p.$agents.sink { _ in
+            StatusBarState.shared.agents = p.agents
+            StatusBarState.shared.overall = p.overall
+        }.store(in: &Self.cancellables)
+        // Poll requests from the NSMenu (Refresh Now)
+        NotificationCenter.default.publisher(for: .requestPoll)
+            .sink { _ in p.poll() }
+            .store(in: &Self.cancellables)
     }
 
+    private static var cancellables: Set<AnyCancellable> = []
+
     var body: some Scene {
-        Notifier.refreshTooltip(from: poller.agents)
-        return MenuBarExtra {
-            PopupView(poller: poller)
-        } label: {
-            StatusBarIcon(state: poller.overall,
-                         unread: poller.agents.reduce(0) { $0 + $1.unreadDM },
-                         thinkingCount: poller.agents.filter(\.thinking).count)
-                .help(Notifier.tooltipCache)
-        }
-        .menuBarExtraStyle(.window)
-        .commands {
-            CommandGroup(replacing: .newItem) {}
+        // Shell scene: the real UI moved to a manual NSStatusItem
+        // (MenuBarExtra cannot distinguish left/right clicks on the icon)
+        Settings {
+            EmptyView()
+                .onAppear {
+                    if StatusBarController.shared.statusItem == nil {
+                        StatusBarController.shared.setup()
+                    }
+                }
         }
     }
 }
