@@ -24,6 +24,16 @@ Escape closes the panel. The top visible row is preselected on open, so
   it previously showed the working count, which read as "N agents need you"
   while actually meaning "N agents are working"
 
+## [0.1.29.1] — 2026-12-01
+
+Layout breathing pass (user direction):
+
+- Spacing rhythm widened throughout: rows 38pt with 4-5pt gutters,
+  panel padding 14pt, header and group headers breathe
+- Refresh moved out of the footer into the header as a compact icon at
+  the far right; the active-only toggle sits second-from-right
+- Footer reduced to a small monospaced version string
+
 ## [0.1.29] — 2026-12-01
 
 Pixel-accuracy pass against the approved HTML mockup (vision-assisted

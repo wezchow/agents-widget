@@ -89,10 +89,10 @@ enum DS {
         "Online": idle, "Offline": offline,
     ]
 
-    // Liquid-glass surfaces (macOS 26 Tahoe direction, 14-compatible)
-    static let rowSpacing: CGFloat = 3
-    static let rowMinHeight: CGFloat = 34
-    static let panelPadding: CGFloat = 12
+    // Spacing rhythm — generous whitespace (user direction: breathe)
+    static let rowSpacing: CGFloat = 4
+    static let rowMinHeight: CGFloat = 38
+    static let panelPadding: CGFloat = 14
 }
 
 // MARK: - Settings store
@@ -960,8 +960,8 @@ struct AgentRow: View {
                 Spacer(minLength: 4)
                 statusBadge
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
         }
         .frame(minHeight: DS.rowMinHeight)
         .background(
@@ -1220,23 +1220,32 @@ struct PopupView: View {
                     Label(poller.lastError ?? "offline", systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 10)).foregroundStyle(.red)
                         .lineLimit(1).truncationMode(.middle)
-                        .lineLimit(1).truncationMode(.middle)
                 }
-                Text("active only").font(.system(size: 10)).foregroundStyle(.secondary)
+                Text("active only").font(.system(size: 10)).foregroundStyle(.tertiary)
                 Toggle("", isOn: $activeOnly)
                     .toggleStyle(.switch)
                     .controlSize(.mini)
                     .tint(Color(red: 0.42, green: 0.42, blue: 0.47))
                     .labelsHidden()
+                // Refresh as a compact icon at the far right of the header
+                Button {
+                    poller.poll()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .help("Refresh (⌘R)")
             }
-            .padding(.horizontal, DS.panelPadding).padding(.vertical, 8)
+            .padding(.horizontal, DS.panelPadding).padding(.vertical, 12)
 
             Divider()
 
             // Agent list grouped by team (click a row to trigger its action)
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: DS.rowSpacing) {
+                    LazyVStack(alignment: .leading, spacing: DS.rowSpacing + 1) {
                         ForEach(groupedTeams, id: \.0) { team, teamAgents in
                             groupHeader(team: team, teamAgents: teamAgents)
                             if !collapsedTeams.contains(team) {
@@ -1263,13 +1272,18 @@ struct PopupView: View {
             Divider()
 
             HStack {
-                Button("v\(Self.appVersion)") {
+                Button {
                     NSWorkspace.shared.open(URL(string: "https://github.com/wezchow/agents-widget/releases")!)
-                }.foregroundStyle(.secondary)
+                } label: {
+                    Text("v\(Self.appVersion)")
+                        .font(.system(size: 9, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color(white: 0.38))
+                }
+                .buttonStyle(.plain)
                 Spacer()
-                Button("Refresh Now") { poller.poll() }.keyboardShortcut("r")
             }
-            .padding(8)
+            .padding(.horizontal, DS.panelPadding)
+            .padding(.vertical, 6)
         }
         .frame(width: panelMetrics.width)
         .background(
@@ -1334,7 +1348,7 @@ struct PopupView: View {
     static func computeMetrics(agents: [AgentSnapshot], activeOnly: Bool) -> PanelMetrics {
         let rows = agents.filter { !activeOnly || $0.thinking || $0.unreadDM > 0 || $0.needsYou }.count
         let groups = Set(agents.map(\.team)).count
-        let h = CGFloat(min(max(280, 44 + groups * 24 + rows * 42), 620))
+        let h = CGFloat(min(max(300, 48 + groups * 30 + rows * 48), 700))
         let longest = agents.map { "\($0.name)  \($0.detail)" }.max(by: { $0.count < $1.count })?.count ?? 0
         let w = CGFloat(min(max(420, 300 + longest * 6), 640))
         return PanelMetrics(listHeight: h, width: w)
@@ -1376,7 +1390,7 @@ struct PopupView: View {
                 .padding(.horizontal, 6).padding(.vertical, 1.5)
                 .background(Capsule().fill(Color.white.opacity(0.05)))
         }
-        .padding(.horizontal, DS.panelPadding).padding(.top, 10)
+        .padding(.horizontal, DS.panelPadding).padding(.top, 14)
         .contentShape(Rectangle())
         .onTapGesture { toggleCollapse(team) }
     }
