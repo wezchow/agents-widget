@@ -79,6 +79,24 @@ Preferences, check-for-updates against GitHub releases, amber needs-you across
 all local sources, Liquid Glass visual language. Deployed, stable, CI green on
 every release tag 0.1.12 → 0.1.27.
 
+## Close-out verification (2026-11-30, this run)
+
+The close-out rebuild from the v0.1.27 tag surfaced two final findings:
+
+- **Deploy-stamp slip in the 0.1.27 round.** The deployed bundle was built
+  22 seconds *before* the v0.1.27 commit, so `build-app.sh` (which derives the
+  version from the latest tag) stamped it 0.1.26 while carrying 0.1.27 code.
+  Fixed by this run: rebuilt from the tag, redeployed — bundle now honestly
+  reads 0.1.27, process alive, no crash reports.
+- **Idle CPU creeps with uptime — top open item for the next loop.** A fresh
+  v0.1.27 build idles at 4.86% avg / 6.1% max over 60s (marginal pass of the
+  <5% gate), but the 24-minute-old process it replaced measured a sustained
+  ~30% idle CPU with no on-screen windows (panel closed; main thread busy in
+  SwiftUI layout). Suspect: the 0.1.25 stateless TimelineView animations and/or
+  the 0.1.26 material keeping a retired popover's render loop alive. Needs a
+  monitored soak test (log idle CPU hourly over a day); if confirmed, gate
+  TimelineView redraws on visibility.
+
 ## If iteration resumes
 
 Open candidates carried from the log: source-specific submenus (claude session
