@@ -24,7 +24,7 @@ Escape closes the panel. The top visible row is preselected on open, so
   it previously showed the working count, which read as "N agents need you"
   while actually meaning "N agents are working"
 
-## [0.1.21] — 2026-11-30
+## [0.1.22] — 2026-11-30
 
 Coherence pass (user review): the panel still carried the old inline
 Settings section after Preferences became its own window in 0.1.18 —
