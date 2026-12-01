@@ -14,6 +14,14 @@
 - Navigation icons from the Lucide set (ISC license, see NOTICE.md) —
   consistent line style matching the panel's visual language, rendered as
   template NSImages so they tint with state.
+- Stuck detection: a rust "may be stuck" state between needs-you and working
+  — the "is it stuck?" anxiety was the #1 unmet pain in the competitive
+  research. Hermes: three lease-lifecycle signals (frozen turn — active
+  lease with 4+ min of silence; crashed turn — active lease whose holder
+  pid is gone; unclean end — a lease that expired within the last 15 min
+  without a clean release). Codex: task_started with a stale rollout mtime.
+  Rows sort above Working, exempt from active-only, one-shot notification
+  on transition (on by default, "Stuck alerts" toggle).
 
 ### Changed
 - Preferences consolidated into the panel (nav → gear) instead of a

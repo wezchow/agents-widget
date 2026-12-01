@@ -33,6 +33,7 @@ struct TransitionEvent {
         case thinkingEnd
         case cameOnline
         case wentOffline
+        case stuckStart
     }
     let kind: Kind
     let agent: AgentSnapshot
@@ -70,6 +71,7 @@ enum DS {
     static let needsYou = Color(red: 1.00, green: 0.70, blue: 0.14)   // amber #ffb224
     static let done     = Color(red: 0.29, green: 0.87, blue: 0.50)   // green #4ade80
     static let working  = Color(red: 0.56, green: 0.58, blue: 1.00)   // violet #8e95ff
+    static let stuck    = Color(red: 0.91, green: 0.54, blue: 0.37)   // rust #e8895f — between working and urgent
     static let idle     = Color(red: 0.42, green: 0.42, blue: 0.47)   // #6b6b7b
     static let offline  = Color(red: 0.35, green: 0.35, blue: 0.40)
 
@@ -558,6 +560,7 @@ struct PreferencesPage: View {
     @AppStorage("srcCodex") private var srcCodex = true
     @AppStorage("srcHermes") private var srcHermes = true
     @AppStorage("notifyDM") private var notifyDM = true
+    @AppStorage("notifyStuck") private var notifyStuck = true
     @AppStorage("notifyThinkingStart") private var notifyThinkingStart = false
     @AppStorage("notifyThinkingEnd") private var notifyThinkingEnd = false
     @AppStorage("notifyPresence") private var notifyPresence = false
@@ -594,6 +597,7 @@ struct PreferencesPage: View {
                 Divider()
                 Text("Notifications").font(.system(size: 12, weight: .bold))
                 Toggle("New messages", isOn: $notifyDM).font(.system(size: 12))
+                Toggle("Stuck alerts", isOn: $notifyStuck).font(.system(size: 12))
                 Toggle("Work started", isOn: $notifyThinkingStart).font(.system(size: 12))
                 Toggle("Work finished", isOn: $notifyThinkingEnd).font(.system(size: 12))
                 Toggle("Presence changes", isOn: $notifyPresence).font(.system(size: 12))
@@ -1236,6 +1240,7 @@ final class SeatPoller: ObservableObject {
             for s in newAgents {
                 guard let p = prevById[s.id] else { continue }
                 if s.needsYou && !p.needsYou { events.append(TransitionEvent(kind: .needsYou, agent: s)) }
+                if s.mayBeStuck && !p.mayBeStuck { events.append(TransitionEvent(kind: .stuckStart, agent: s)) }
                 if s.unreadDM > p.unreadDM { events.append(TransitionEvent(kind: .newDM(count: s.unreadDM - p.unreadDM), agent: s)) }
                 if s.thinking && !p.thinking { events.append(TransitionEvent(kind: .thinkingStart, agent: s)) }
                 if !s.thinking && p.thinking { events.append(TransitionEvent(kind: .thinkingEnd, agent: s)) }
@@ -1380,6 +1385,7 @@ struct AgentRow: View {
 
     private var rowStatusColor: Color {
         if agent.needsYou { return DS.needsYou }
+        if agent.mayBeStuck { return DS.stuck }
         if agent.unreadDM > 0 { return DS.done }
         if agent.thinking { return DS.working }
         if agent.online { return DS.idle.opacity(0.4) }
@@ -1389,23 +1395,20 @@ struct AgentRow: View {
     /// Right-side status: Raycast-style glowing dot + micro label
     @ViewBuilder private var statusBadge: some View {
         HStack(spacing: 4) {
-            GlowDot(color: badgeColor, pulsing: agent.needsYou || agent.thinking)
             if agent.needsYou {
+                GlowDot(color: DS.needsYou, pulsing: true)
                 Text("waiting").font(.system(size: DS.captionSize, weight: .semibold)).foregroundStyle(DS.needsYou)
+            } else if agent.mayBeStuck {
+                GlowDot(color: DS.stuck, pulsing: true)
+                Text("may be stuck").font(.system(size: DS.captionSize, weight: .semibold)).foregroundStyle(DS.stuck)
             } else if agent.unreadDM > 0 {
+                GlowDot(color: DS.done)
                 Text("\(agent.unreadDM)").font(.system(size: DS.captionSize, weight: .semibold)).foregroundStyle(DS.done)
             } else if agent.thinking {
+                GlowDot(color: DS.working, pulsing: true)
                 Text("working").font(.system(size: DS.captionSize, weight: .medium)).foregroundStyle(DS.working)
             }
         }
-    }
-
-    private var badgeColor: Color {
-        if agent.needsYou { return DS.needsYou }
-        if agent.unreadDM > 0 { return DS.done }
-        if agent.thinking { return DS.working }
-        if agent.online { return DS.idle }
-        return DS.offline.opacity(0.6)
     }
 }
 
@@ -1669,15 +1672,16 @@ struct PopupView: View {
         return "online \(online) · working \(thinking) · unread \(unread)"
     }
 
-    /// In-group ordering: needs-you > done > working > idle > offline
+    /// In-group ordering: needs-you > stuck > done > working > idle > offline
     private func sortedAgents(_ all: [AgentSnapshot]) -> [AgentSnapshot] {
         all.sorted { a, b in
             func rank(_ x: AgentSnapshot) -> Int {
                 if x.needsYou { return 0 }
-                if x.unreadDM > 0 { return 1 }
-                if x.thinking { return 2 }
-                if x.online { return 3 }
-                return 4
+                if x.mayBeStuck { return 1 }
+                if x.unreadDM > 0 { return 2 }
+                if x.thinking { return 3 }
+                if x.online { return 4 }
+                return 5
             }
             let (ra, rb) = (rank(a), rank(b))
             return ra == rb ? a.name < b.name : ra < rb
@@ -1689,6 +1693,7 @@ struct PopupView: View {
     private func visibleAgents(_ all: [AgentSnapshot]) -> [AgentSnapshot] {
         all.filter { !HiddenAgents.contains($0.id) }
            .filter { !activeOnly || $0.thinking || $0.unreadDM > 0 || $0.needsYou
+                      || $0.mayBeStuck
                       || PinnedAgents.contains($0.id) }
     }
 
@@ -1811,6 +1816,14 @@ struct AgentsWidgetApp: App {
                     if d.object(forKey: "notifyPresence") as? Bool ?? false {
                         agg.add(.init(who: e.agent.name, what: "went offline",
                                       weight: 2, click: click))
+                    }
+                case .stuckStart:
+                    // Default ON: rare, high-value — the top unmet pain in the
+                    // competitive research is "is it stuck?" anxiety
+                    if d.object(forKey: "notifyStuck") as? Bool ?? true {
+                        agg.add(.init(who: e.agent.name,
+                                      what: "may be stuck — no output for 5 minutes",
+                                      weight: 1, click: click))
                     }
                 }
             }

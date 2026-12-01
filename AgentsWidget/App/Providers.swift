@@ -28,6 +28,14 @@ struct AgentSnapshot: Identifiable, Equatable {
     /// Codex Micro color semantics: amber — the agent is blocked waiting on a
     /// human decision/input. Highest urgency, above "done".
     var needsYou: Bool
+    /// Rust — thinking but producing nothing for 5+ minutes ("is it stuck?"
+    /// anxiety, the #1 unmet pain in the competitive research). Data-driven
+    /// per source: hermes refreshes last_activity_at continuously while a
+    /// turn runs (verified: ages 3-59s on live leases), so staleness under a
+    /// held lease is a genuine stall; codex task_started with a stale rollout
+    /// mtime is a hung turn. Claude Code is excluded: its sessions.json is
+    /// only rewritten on status CHANGE, so mtime staleness is normal there.
+    var mayBeStuck = false
     let detail: String      // one-line extra info (cwd / session id tail / activity)
     /// Click action: URL (opens in browser) or shell command (runs in Terminal); nil = none
     let actionURL: URL?
@@ -274,6 +282,11 @@ final class CodexProvider: Provider {
                 // heat, the pre-0.1.19 approximation.
                 let turnState = Self.rolloutTurnState(path: p, mtime: mtime)
                 let finished = turnState == "task_complete"
+                // Stuck detection (v0.3): the rollout says a turn is running
+                // but nothing has been appended for 5+ minutes — a hung turn
+                // (task_started with a stale mtime). Bounded by the 6h
+                // session window so ancient rollouts never flag.
+                let mayBeStuck = turnState == "task_started" && age > 300 && age < 3600 * 6
                 let title = cwd.map { URL(fileURLWithPath: $0).lastPathComponent }
                     ?? sessionId.map { String($0.prefix(8)) } ?? "codex"
                 // Click-through: resume the session in Terminal. `codex resume`
@@ -305,6 +318,7 @@ final class CodexProvider: Provider {
                     online: age < 3600 * 6,       // touched within 6h = session exists
                     thinking: age < hotWindow && !finished,  // mtime heat, unless the turn already completed
                     unreadDM: 0, needsYou: waiting,
+                    mayBeStuck: mayBeStuck,
                     detail: detail,
                     actionURL: nil, actionCommand: cmd, focusTTY: nil,
                     sessionId: sessionId, workingDir: cwd))
@@ -495,7 +509,6 @@ final class HermesProvider: Provider {
             // Zombie governance — a merely open session does NOT count as online.
             // online = holds an unexpired lease OR activity within the last 30 minutes
             var active = 0
-            var leaseCount = 0
             var lastTitle: String?
             var lastActivity: Double = 0
             var lastSessionId = ""
@@ -508,11 +521,41 @@ final class HermesProvider: Provider {
             }
             sqlite3_finalize(stmt)
             guard active > 0 || tuiOpen else { continue }
-            if sqlite3_prepare_v2(dbp, "SELECT count(*) FROM session_turn_leases WHERE expires_at > ?", -1, &stmt, nil) == SQLITE_OK {
-                sqlite3_bind_double(stmt, 1, now)
-                if sqlite3_step(stmt) == SQLITE_ROW { leaseCount = Int(sqlite3_column_int64(stmt, 0)) }
+
+            // Turn-lease scan. Semantics (verified against the hermes source
+            // and live DBs): TTL is 300s, renewed every 30-60s while the
+            // turn runs, and a CLEAN turn end deletes the row. Therefore:
+            //   - an ACTIVE lease with 4+ min of no activity  = frozen turn
+            //   - an ACTIVE lease whose holder pid is dead     = crashed turn
+            //   - a lease that expired within the last 15 min  = unclean end
+            //     (crash or kill — the turn never released). Old zombie rows
+            //     (e.g. expired 31h ago) decay out and stay Offline's problem.
+            var activeLeases = 0
+            var anyHolderDead = false
+            var lastExpiry: Double = 0
+            if sqlite3_prepare_v2(dbp, "SELECT expires_at, holder FROM session_turn_leases", -1, &stmt, nil) == SQLITE_OK {
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    let exp = sqlite3_column_double(stmt, 0)
+                    if exp > lastExpiry { lastExpiry = exp }
+                    if exp > now {
+                        activeLeases += 1
+                        // ANY dead holder among the active leases counts — a
+                        // profile can run several concurrent turns and one
+                        // live lease must not mask another's dead holder
+                        if let h = sqlite3_column_text(stmt, 1) {
+                            let holder = String(cString: h)
+                            if holder.hasPrefix("pid="),
+                               let pid = Int32(holder.dropFirst(4).prefix(while: { $0.isNumber })),
+                               pid > 0,
+                               !ClaudeCodeProvider.pidAlive(pid, startedAtMs: 0) {
+                                anyHolderDead = true
+                            }
+                        }
+                    }
+                }
             }
             sqlite3_finalize(stmt)
+            let leaseCount = activeLeases
             // Latest active session's title + activity description (the literal
             // answer to "what is this agent doing")
             var lastDesc = ""
@@ -533,6 +576,25 @@ final class HermesProvider: Provider {
 
             var online = leaseCount > 0 || (lastActivity > 0 && now - lastActivity < 1800)
             if tuiOpen { online = true }   // an open TUI is an online agent, even idle
+            // Stuck detection (v0.3), three signals from the lease lifecycle:
+            //   frozen  — active lease, but the session went silent 4+ min ago
+            //             (hermes touches last_activity_at on every step of a
+            //             live turn; verified ages 3-59s on working leases)
+            //   crashed — active lease whose holder pid no longer exists
+            //   unclean — no active lease but one expired within 15 min while
+            //             the session has been silent since (clean ends DELETE
+            //             the row; a lingering recent row means the turn died)
+            let frozen = leaseCount > 0 && lastActivity > 0 && (now - lastActivity) > 240
+            let crashed = leaseCount > 0 && anyHolderDead
+            let uncleanEnd = leaseCount == 0 && lastExpiry > now - 900
+                             && lastActivity > 0 && (now - lastActivity) > 240
+                             && (now - lastActivity) < 3600
+            let mayBeStuck = frozen || crashed || uncleanEnd
+            let stuckReason: String
+            if crashed { stuckReason = "turn process died · " }
+            else if uncleanEnd { stuckReason = "turn ended uncleanly · " }
+            else if frozen { stuckReason = "no output for \(lastActivity > 0 ? Int((now - lastActivity) / 60) : 0)m · " }
+            else { stuckReason = "" }
             // Amber ("needs you"): the turn ended very recently and nobody has
             // consumed the result — the agent finished and is waiting for a human.
             // Complements the green "done" state: green = something to read,
@@ -560,6 +622,9 @@ final class HermesProvider: Provider {
             if leaseCount == 0 && detail.isEmpty {
                 detail = tuiOpen ? "TUI open, idle" : "\(active) sessions"
             }
+            if mayBeStuck {
+                detail = stuckReason + detail
+            }
             // Click: cd into the session's working directory and resume the
             // conversation — one click from "what is it doing" to "watch it live"
             var cmd: String? = nil
@@ -574,6 +639,7 @@ final class HermesProvider: Provider {
                 source: name, name: d, team: "hermes", color: "#3b82f6",
                 online: online, thinking: leaseCount > 0,
                 unreadDM: 0, needsYou: online && (turnJustEnded || descSignalsWait),
+                mayBeStuck: mayBeStuck,
                 detail: detail,
                 actionURL: nil, actionCommand: cmd, focusTTY: tuiTTY,
                 sessionId: lastSessionId.isEmpty ? nil : lastSessionId,
