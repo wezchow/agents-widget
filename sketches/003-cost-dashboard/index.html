@@ -1,0 +1,176 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    background: #1a1d23;
+    display: flex; justify-content: center; padding: 60px 0;
+    min-height: 100vh;
+  }
+  /* v0.3 cost dashboard — hybrid visual language (Linear stats × Raycast glow),
+     cost as the 4th attention number + a subtle per-agent cost tick on rows */
+  .panel {
+    width: 400px;
+    background: linear-gradient(180deg, #141519 0%, #0f1014 100%);
+    border: 1px solid rgba(255,255,255,0.09);
+    border-radius: 14px;
+    box-shadow: 0 24px 80px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.06);
+    overflow: hidden; position: relative;
+  }
+  .panel::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(420px 120px at 12% -6%, rgba(255,149,0,0.10), transparent 60%);
+  }
+  /* —— Header: attention numbers + cost —— */
+  .header {
+    display: flex; align-items: baseline; gap: 16px;
+    padding: 15px 16px 13px; position: relative;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+  }
+  .stat { display: flex; align-items: baseline; gap: 5px; }
+  .stat .num {
+    font-size: 19px; font-weight: 700; letter-spacing: -0.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .stat .lbl {
+    font-size: 9.5px; font-weight: 500; color: #6b6b7b;
+    text-transform: uppercase; letter-spacing: 0.6px;
+  }
+  .s-urgent .num { color: #ffb224; text-shadow: 0 0 14px rgba(255,178,36,0.35); }
+  .s-done .num { color: #4ade80; }
+  .s-working .num { color: #8e95ff; }
+  /* cost: neutral white — money is not an alarm, it's a fact.
+     tabular, smaller (it's a context number, not an attention number) */
+  .s-cost { margin-left: auto; display: flex; align-items: baseline; gap: 4px; }
+  .s-cost .cur { font-size: 10px; color: #6b6b7b; font-weight: 600; }
+  .s-cost .num { font-size: 12px; font-weight: 500; color: #a8a8b8; letter-spacing: -0.1px; }
+  .s-cost .lbl { font-size: 8.5px; }
+  .s-cost.warn .num { color: #ffb224; }
+  .s-cost:hover .num { color: #fff; cursor: pointer; }
+  /* —— Rows: cost tick per agent —— */
+  .list { padding: 7px; position: relative; }
+  .group {
+    display: flex; align-items: center; gap: 7px;
+    padding: 13px 8px 7px;
+    font-size: 9.5px; font-weight: 700; letter-spacing: 1.3px;
+    text-transform: uppercase;
+  }
+  .group.amber { color: #ffb224; }
+  .group.violet { color: #8e95ff; }
+  .group.gray { color: #6b6b7b; }
+  .group .pill {
+    font-size: 9.5px; font-weight: 600; letter-spacing: 0;
+    background: rgba(255,255,255,0.05);
+    border-radius: 9999px; padding: 1px 7px;
+    color: #a8a8b8;
+  }
+  .row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 10px; border-radius: 10px;
+    background: rgba(255,255,255,0.02);
+    border: 1px solid rgba(255,255,255,0.045);
+    margin: 0 2px 4px;
+    cursor: pointer;
+    transition: background .15s ease, border-color .15s ease;
+  }
+  .row:hover { background: rgba(255,255,255,0.055); border-color: rgba(255,255,255,0.11); }
+  .row .meta { flex: 1; min-width: 0; }
+  .row .meta > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .name { font-size: 12.5px; font-weight: 590; color: #f0f0f5; letter-spacing: -0.15px; }
+  .row .detail { font-size: 10px; color: #8a8a94; font-family: ui-monospace, "SF Mono", Menlo, monospace; margin-top: 2px; }
+  /* cost tick: quiet right-aligned money, only on rows that spent today */
+  .cost-tick {
+    font-size: 10px; font-weight: 500; color: #6b6b7b;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
+    flex-shrink: 0;
+    min-width: 38px; text-align: right;
+    margin-right: 10px;
+    cursor: pointer;
+    border-bottom: 1px dotted rgba(255,255,255,0.14);
+    padding-bottom: 1px;
+  }
+  .cost-tick:hover { color: #e8e8f0; border-color: rgba(255,255,255,0.4); }
+  .cost-tick.hot { color: #a8a8b8; }   /* above threshold → slightly brighter */
+  .badge { display: flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .badge.amber { color: #ffb224; }
+  .badge.violet { color: #8e95ff; }
+  .badge.stuck { color: #e8895f; background: rgba(232,137,95,0.08); border-radius: 5px; padding: 2px 6px; margin-right: -6px; }
+  .gdot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+  .gdot.amber { background: #ffb224; box-shadow: 0 0 9px rgba(255,178,36,0.65); animation: p 1.7s infinite; }
+  .gdot.violet { background: #8e95ff; box-shadow: 0 0 7px rgba(142,149,255,0.45); animation: p 2.2s infinite; }
+  .gdot.stuck { background: #e8895f; box-shadow: 0 0 7px rgba(232,137,95,0.5); animation: p 3s infinite; }
+  @keyframes p { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+  .footer {
+    display: flex; align-items: center;
+    padding: 10px 16px;
+    border-top: 1px solid rgba(255,255,255,0.06);
+    font-size: 10.5px; font-weight: 500; color: #62666d;
+  }
+  .footer .ver { font-family: ui-monospace, monospace; font-size: 9px; cursor: pointer; }
+  .footer .spacer { flex: 1; }
+  .footer .hint { font-size: 9px; color: #6b6b7b; }
+</style>
+</head>
+<body>
+  <div class="panel">
+    <div class="header">
+      <div class="stat s-urgent"><span class="num">1</span><span class="lbl">need you</span></div>
+      <div class="stat s-done"><span class="num">2</span><span class="lbl">done</span></div>
+      <div class="stat s-working"><span class="num">4</span><span class="lbl">working</span></div>
+      <div class="stat s-cost" title="API spend today — tap to set rates">
+        <span class="cur">$</span><span class="num">12.84</span><span class="lbl">today</span>
+      </div>
+    </div>
+    <div class="list">
+      <div class="group amber">Needs You <span class="pill">1</span></div>
+      <div class="row">
+        <div class="meta"><div class="name">main-agent</div><div class="detail">waiting for approval: git push to origin</div></div>
+        <span class="cost-tick">$0.42</span>
+        <div class="badge amber"><span class="gdot amber"></span>waiting</div>
+      </div>
+      <div class="group green" style="color:#4ade80">Done <span class="pill">2</span></div>
+      <div class="row">
+        <div class="meta"><div class="name">uat-runner</div><div class="detail">regression pass · 5m ago</div></div>
+        <span class="cost-tick">$0.86</span>
+        <div class="badge" style="color:#4ade80"><span class="gdot" style="background:#4ade80;box-shadow:0 0 6px rgba(74,222,128,0.35)"></span>3</div>
+      </div>
+      <div class="row">
+        <div class="meta"><div class="name">optimizer</div><div class="detail">eval suite finished · 12m ago</div></div>
+        <span class="cost-tick">$0.51</span>
+        <div class="badge" style="color:#4ade80"><span class="gdot" style="background:#4ade80;box-shadow:0 0 6px rgba(74,222,128,0.35)"></span>1</div>
+      </div>
+      <div class="group violet">Working <span class="pill">4</span></div>
+      <div class="row">
+        <div class="meta"><div class="name">test-runner</div><div class="detail">terminal command · 355s</div></div>
+        <span class="cost-tick">$3.10</span>
+        <div class="badge stuck"><span class="gdot stuck"></span>may be stuck</div>
+      </div>
+      <div class="row">
+        <div class="meta"><div class="name">refactorer</div><div class="detail">receiving stream response</div></div>
+        <span class="cost-tick hot">$6.02</span>
+        <div class="badge violet"><span class="gdot violet"></span>working</div>
+      </div>
+      <div class="row">
+        <div class="meta"><div class="name">code-reviewer</div><div class="detail">editing src/auth/middleware.ts</div></div>
+        <span class="cost-tick">$1.31</span>
+        <div class="badge violet"><span class="gdot violet"></span>working</div>
+      </div>
+      <div class="group gray">Online <span class="pill">9</span></div>
+      <div class="row">
+        <div class="meta"><div class="name">roadmap-keeper</div><div class="detail">TUI open, idle</div></div>
+        <span class="cost-tick">$0.18</span>
+        <div class="badge"><span style="color:#5a5a68">idle</span></div>
+      </div>
+    </div>
+    <div class="footer">
+      <span class="ver">v0.3.0</span><div class="spacer"></div>
+      <span class="hint">click a cost to configure rates</span>
+    </div>
+  </div>
+</body>
+</html>

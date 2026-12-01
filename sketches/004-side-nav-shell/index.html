@@ -1,0 +1,281 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    background: #1a1d23;
+    display: flex; justify-content: center; padding: 60px 0;
+    min-height: 100vh;
+  }
+  /* v0.3 — side icon navigation shell:
+     Roster (attention) / Cost (money) / Preferences (config)
+     Trunk-test compliant: active state = icon fill + tinted rail */
+  .panel {
+    display: flex;
+    width: 560px;
+    background: linear-gradient(180deg, #141519 0%, #0f1014 100%);
+    border: 1px solid rgba(255,255,255,0.09);
+    border-radius: 14px;
+    box-shadow: 0 24px 80px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.06);
+    overflow: hidden;
+  }
+  /* —— Side nav —— */
+  .nav {
+    width: 52px;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 14px 0 10px;
+    gap: 6px;
+    background: rgba(255,255,255,0.018);
+    border-right: 1px solid rgba(255,255,255,0.05);
+    flex-shrink: 0;
+  }
+  .nav-item {
+    width: 38px; height: 38px;
+    border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    color: #6b6b7b;
+    cursor: pointer;
+    position: relative;
+    transition: background .15s ease, color .15s ease;
+  }
+  .nav-item:hover { color: #a8a8b8; background: rgba(255,255,255,0.04); }
+  .nav-item.active {
+    color: #f0f0f5;
+    background: rgba(255,255,255,0.07);
+  }
+  /* active rail: distinguishable beyond color (weight + shape) */
+  .nav-item.active::before {
+    content: ""; position: absolute; left: -14px; top: 9px; bottom: 9px;
+    width: 2.5px; border-radius: 1.5px;
+    background: #8e95ff;
+    box-shadow: 0 0 7px rgba(142,149,255,0.45);
+  }
+  .nav-item svg { width: 17px; height: 17px; }
+  /* attention dot on nav icons — quiet until there is something to see */
+  .nav-item .dot {
+    position: absolute; top: 6px; right: 6px;
+    width: 5px; height: 5px; border-radius: 50%;
+    background: #ffb224; box-shadow: 0 0 6px rgba(255,178,36,0.7);
+    display: none;
+  }
+  .nav-item .dot.on { display: block; }
+  .nav-spacer { flex: 1; }
+  /* —— Content area —— */
+  .content { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+
+  /* ============ PAGE: ROSTER ============ */
+  .page { display: none; flex-direction: column; flex: 1; min-height: 0; }
+  .page.show { display: flex; }
+  .roster-header {
+    display: flex; align-items: baseline; gap: 14px;
+    padding: 15px 16px 13px;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+  }
+  .stat { display: flex; align-items: baseline; gap: 5px; }
+  .stat .num { font-size: 19px; font-weight: 700; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; }
+  .stat .lbl { font-size: 9.5px; font-weight: 500; color: #6b6b7b; text-transform: uppercase; letter-spacing: 0.6px; }
+  .s-urgent .num { color: #ffb224; text-shadow: 0 0 14px rgba(255,178,36,0.35); }
+  .s-done .num { color: #4ade80; }
+  .s-working .num { color: #8e95ff; }
+  .roster-list { padding: 7px; flex: 1; }
+  .group { display: flex; align-items: center; gap: 7px; padding: 13px 8px 7px;
+    font-size: 9.5px; font-weight: 700; letter-spacing: 1.3px; text-transform: uppercase; }
+  .group.amber { color: #ffb224; } .group.violet { color: #8e95ff; } .group.gray { color: #6b6b7b; }
+  .group .pill { font-size: 9.5px; font-weight: 600; letter-spacing: 0;
+    background: rgba(255,255,255,0.05); border-radius: 9999px; padding: 1px 7px; color: #a8a8b8; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px;
+    background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.045);
+    margin: 0 2px 4px; cursor: pointer; transition: background .15s ease, border-color .15s ease; }
+  .row:hover { background: rgba(255,255,255,0.055); border-color: rgba(255,255,255,0.11); }
+  .row .meta { flex: 1; min-width: 0; }
+  .row .meta > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .name { font-size: 12.5px; font-weight: 590; color: #f0f0f5; letter-spacing: -0.15px; }
+  .row .detail { font-size: 10px; color: #8a8a94; font-family: ui-monospace, "SF Mono", Menlo, monospace; margin-top: 2px; }
+  .badge { display: flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .badge.amber { color: #ffb224; } .badge.violet { color: #8e95ff; }
+  .badge.stuck { color: #e8895f; background: rgba(232,137,95,0.08); border-radius: 5px; padding: 2px 6px; margin-right: -6px; }
+  .gdot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+  .gdot.amber { background: #ffb224; box-shadow: 0 0 9px rgba(255,178,36,0.65); animation: p 1.7s infinite; }
+  .gdot.violet { background: #8e95ff; box-shadow: 0 0 7px rgba(142,149,255,0.45); animation: p 2.2s infinite; }
+  .gdot.stuck { background: #e8895f; box-shadow: 0 0 7px rgba(232,137,95,0.5); animation: p 3s infinite; }
+  @keyframes p { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+  .footer { display: flex; align-items: center; padding: 10px 16px;
+    border-top: 1px solid rgba(255,255,255,0.06); font-size: 10.5px; font-weight: 500; color: #62666d; }
+  .footer .ver { font-family: ui-monospace, monospace; font-size: 9px; cursor: pointer; }
+  .footer .spacer { flex: 1; }
+
+  /* ============ PAGE: COST ============ */
+  .cost-page { padding: 0; }
+  .cost-head {
+    padding: 16px 18px 14px;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+  }
+  .cost-title { font-size: 13px; font-weight: 700; color: #f0f0f5; letter-spacing: -0.2px; }
+  .cost-sub { font-size: 10px; color: #8a8a94; margin-top: 2px; font-family: ui-monospace, monospace; }
+  .cost-big { display: flex; align-items: baseline; gap: 6px; margin-top: 10px; }
+  .cost-big .cur { font-size: 15px; color: #a8a8b8; font-weight: 600; }
+  .cost-big .num { font-size: 30px; font-weight: 700; letter-spacing: -1px; color: #f0f0f5;
+    font-variant-numeric: tabular-nums; text-shadow: 0 0 24px rgba(255,255,255,0.08); }
+  .cost-big .period { font-size: 10px; color: #6b6b7b; text-transform: uppercase; letter-spacing: 0.6px; }
+  .seg { display: inline-flex; margin-left: 14px; border: 1px solid rgba(255,255,255,0.09);
+    border-radius: 9999px; overflow: hidden; }
+  .seg button { background: transparent; border: 0; color: #8a8a94; font-size: 10px; font-weight: 600;
+    padding: 3px 11px; cursor: pointer; }
+  .seg button.on { background: rgba(255,255,255,0.08); color: #f0f0f5; }
+  .cost-body { padding: 8px 14px 12px; overflow-y: auto; }
+  .cost-sec { font-size: 9.5px; font-weight: 700; letter-spacing: 1.3px; text-transform: uppercase;
+    color: #6b6b7b; padding: 12px 4px 8px; }
+  /* per-agent bar ranking */
+  .bar-row { display: flex; align-items: center; gap: 10px; padding: 5px 4px; }
+  .bar-name { width: 118px; font-size: 11.5px; font-weight: 590; color: #d8d8e0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar-track { flex: 1; height: 7px; border-radius: 4px; background: rgba(255,255,255,0.05); overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 4px;
+    background: linear-gradient(90deg, rgba(142,149,255,0.75), rgba(142,149,255,0.35)); }
+  .bar-val { width: 54px; text-align: right; font-size: 10.5px; font-weight: 600; color: #a8a8b8;
+    font-variant-numeric: tabular-nums; }
+  /* sparkline trend */
+  .trend { padding: 4px; margin-top: 2px; }
+  .trend svg { width: 100%; height: 54px; display: block; }
+  .trend-caption { font-size: 9px; color: #8a8a94; text-align: right; padding: 4px 4px 0; font-family: ui-monospace, monospace; }
+  .rates-hint { font-size: 9.5px; color: #8a8a94; padding: 10px 4px 4px; border-top: 1px solid rgba(255,255,255,0.05); margin-top: 8px; }
+  .rates-hint a { color: #8e95ff; text-decoration: none; border-bottom: 1px dotted rgba(142,149,255,0.4); }
+
+  /* ============ PAGE: PREFERENCES ============ */
+  .prefs-body { padding: 14px 16px; overflow-y: auto; }
+  .prefs-sec { font-size: 9.5px; font-weight: 700; letter-spacing: 1.3px; text-transform: uppercase;
+    color: #6b6b7b; padding: 12px 0 7px; }
+  .prefs-sec:first-child { padding-top: 2px; }
+  .pref { display: flex; align-items: center; justify-content: space-between; padding: 6px 0; }
+  .pref .lab { font-size: 11.5px; color: #d8d8e0; font-weight: 500; }
+  .sw { width: 32px; height: 18px; border-radius: 9999px; background: rgba(255,255,255,0.10);
+    position: relative; cursor: pointer; }
+  .sw.on { background: #8e95ff; }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+    border-radius: 50%; background: #fff; transition: left .15s ease; }
+  .sw.on::after { left: 16px; }
+  .field { width: 100%; margin-top: 4px; background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(255,255,255,0.08); border-radius: 7px; color: #d8d8e0;
+    font-size: 10.5px; font-family: ui-monospace, monospace; padding: 6px 9px; outline: none; }
+  .field:focus { border-color: rgba(142,149,255,0.4); }
+</style>
+</head>
+<body>
+  <div class="panel">
+    <!-- ======== SIDE NAV ======== -->
+    <nav class="nav">
+      <div class="nav-item active" title="Roster">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      </div>
+      <div class="nav-item" title="Cost">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+        <span class="dot on"></span>
+      </div>
+      <div class="nav-item" title="Preferences">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </div>
+      <div class="nav-spacer"></div>
+      <div class="nav-item" title="Refresh" id="navRefresh">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+      </div>
+    </nav>
+
+    <!-- ======== CONTENT ======== -->
+    <div class="content">
+
+      <!-- PAGE 1: ROSTER -->
+      <div class="page show" id="page-roster">
+        <div class="roster-header">
+          <div class="stat s-urgent"><span class="num">1</span><span class="lbl">need you</span></div>
+          <div class="stat s-done"><span class="num">1</span><span class="lbl">done</span></div>
+          <div class="stat s-working"><span class="num">3</span><span class="lbl">working</span></div>
+        </div>
+        <div class="roster-list">
+          <div class="group amber">Needs You <span class="pill">1</span></div>
+          <div class="row"><div class="meta"><div class="name">main-agent</div><div class="detail">waiting for approval: git push to origin</div></div><div class="badge amber"><span class="gdot amber"></span>waiting</div></div>
+          <div class="group violet">Working <span class="pill">3</span></div>
+          <div class="row"><div class="meta"><div class="name">test-runner</div><div class="detail">terminal command · 355s</div></div><div class="badge stuck"><span class="gdot stuck"></span>may be stuck</div></div>
+          <div class="row"><div class="meta"><div class="name">refactorer</div><div class="detail">receiving stream response</div></div><div class="badge violet"><span class="gdot violet"></span>working</div></div>
+          <div class="group gray">Online <span class="pill">9</span></div>
+          <div class="row"><div class="meta"><div class="name">roadmap-keeper</div><div class="detail">TUI open, idle</div></div><span style="color:#5a5a68;font-size:10px">idle</span></div>
+        </div>
+        <div class="footer"><span class="ver">v0.3.0</span><div class="spacer"></div></div>
+      </div>
+
+      <!-- PAGE 2: COST -->
+      <div class="page" id="page-cost">
+        <div class="cost-head">
+          <div class="cost-title">API Spend</div>
+          <div class="cost-sub">tokens × your rates · local only</div>
+          <div class="cost-big">
+            <span class="cur">$</span><span class="num">12.84</span><span class="period">today</span>
+            <div class="seg"><button>Today</button><button class="on">7 days</button><button>30 days</button></div>
+          </div>
+        </div>
+        <div class="cost-body">
+          <div class="cost-sec">By agent</div>
+          <div class="bar-row"><div class="bar-name">refactorer</div><div class="bar-track"><div class="bar-fill" style="width:86%"></div></div><div class="bar-val">$4.21</div></div>
+          <div class="bar-row"><div class="bar-name">test-runner</div><div class="bar-track"><div class="bar-fill" style="width:64%"></div></div><div class="bar-val">$3.10</div></div>
+          <div class="bar-row"><div class="bar-name">code-reviewer</div><div class="bar-track"><div class="bar-fill" style="width:30%"></div></div><div class="bar-val">$1.46</div></div>
+          <div class="bar-row"><div class="bar-name">main-agent</div><div class="bar-track"><div class="bar-fill" style="width:10%"></div></div><div class="bar-val">$0.42</div></div>
+          <div class="bar-row"><div class="bar-name">docs-writer</div><div class="bar-track"><div class="bar-fill" style="width:6%"></div></div><div class="bar-val">$0.27</div></div>
+          <div class="cost-sec">Daily trend</div>
+          <div class="trend">
+            <svg viewBox="0 0 480 54" preserveAspectRatio="none">
+              <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="rgba(142,149,255,0.35)"/><stop offset="1" stop-color="rgba(142,149,255,0)"/>
+              </linearGradient></defs>
+              <path d="M0,40 L68,34 L136,42 L204,26 L272,30 L340,16 L408,22 L480,8 L480,54 L0,54 Z" fill="url(#g)"/>
+              <path d="M0,40 L68,34 L136,42 L204,26 L272,30 L340,16 L408,22 L480,8" fill="none" stroke="#8e95ff" stroke-width="1.6" stroke-linejoin="round"/>
+              <circle cx="480" cy="8" r="2.4" fill="#8e95ff"/>
+            </svg>
+            <div class="trend-caption">last 7 days · peak Thu</div>
+          </div>
+          <div class="rates-hint">Rates not configured — <a href="#">set token prices</a> to convert tokens into dollars. Token counts work without rates.</div>
+        </div>
+      </div>
+
+      <!-- PAGE 3: PREFERENCES -->
+      <div class="page" id="page-prefs">
+        <div class="prefs-body">
+          <div class="prefs-sec">Sources</div>
+          <div class="pref"><span class="lab">Claude Code</span><div class="sw on"></div></div>
+          <div class="pref"><span class="lab">Codex</span><div class="sw on"></div></div>
+          <div class="pref"><span class="lab">Hermes</span><div class="sw on"></div></div>
+          <div class="pref"><span class="lab">Custom HTTP</span><div class="sw"></div></div>
+          <div class="prefs-sec">Notifications</div>
+          <div class="pref"><span class="lab">New messages</span><div class="sw on"></div></div>
+          <div class="pref"><span class="lab">Work started</span><div class="sw"></div></div>
+          <div class="pref"><span class="lab">Work finished</span><div class="sw"></div></div>
+          <div class="pref"><span class="lab">Presence changes</span><div class="sw"></div></div>
+          <div class="prefs-sec">Endpoints</div>
+          <input class="field" value="http://127.0.0.1:8787/api/state?compact=1">
+          <input class="field" value="http://127.0.0.1:8787">
+          <div class="prefs-sec">General</div>
+          <div class="pref"><span class="lab">Launch at login</span><div class="sw on"></div></div>
+          <div class="prefs-sec">Cost rates</div>
+          <input class="field" placeholder="input $/1M tokens, e.g. 3.00">
+          <input class="field" placeholder="output $/1M tokens, e.g. 15.00">
+        </div>
+      </div>
+
+    </div>
+  </div>
+  <script>
+    // nav switching (interactivity for the sketch)
+    document.querySelectorAll('.nav-item').forEach((item, i) => {
+      if (item.id === 'navRefresh') return
+      item.addEventListener('click', () => {
+        document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'))
+        document.querySelectorAll('.page').forEach(p => p.classList.remove('show'))
+        item.classList.add('active')
+        document.querySelectorAll('.page')[i].classList.add('show')
+      })
+    })
+  </script>
+</body>
+</html>

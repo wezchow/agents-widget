@@ -1,0 +1,293 @@
+// Cost.swift — API spend data layer (v0.3)
+// Aggregates token usage per agent from local sources, strictly read-only:
+//   hermes  — ~/.hermes/profiles/*/state.db sessions (input/output tokens)
+//   claude  — ~/.claude/projects/**/*.jsonl message.usage lines
+// Dollars come from user-configured rates ($ per 1M tokens); without rates
+// the page shows token counts only. Nothing leaves the machine — this is
+// for API-paying users, whose real pain is "how much did the agents cost
+// me today", not subscription quota (which every other widget covers).
+
+import Foundation
+import SQLite3
+
+// MARK: - Rates
+
+/// Token price configuration, $ per 1M tokens. 0 = unset → token counts
+/// display without dollar conversion.
+enum CostRates {
+    static var input: Double {
+        get { UserDefaults.standard.double(forKey: "costInputRate") }
+        set { UserDefaults.standard.set(newValue, forKey: "costInputRate") }
+    }
+    static var output: Double {
+        get { UserDefaults.standard.double(forKey: "costOutputRate") }
+        set { UserDefaults.standard.set(newValue, forKey: "costOutputRate") }
+    }
+    static var configured: Bool { input > 0 || output > 0 }
+}
+
+// MARK: - Period
+
+enum CostPeriod: String, CaseIterable, Identifiable {
+    case today = "Today"
+    case sevenDays = "7 days"
+    case thirtyDays = "30 days"
+    var id: String { rawValue }
+
+    var days: Int {
+        switch self {
+        case .today: return 1
+        case .sevenDays: return 7
+        case .thirtyDays: return 30
+        }
+    }
+
+    /// Inclusive window start (midnight-aligned)
+    var start: Date {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        return cal.date(byAdding: .day, value: -(days - 1), to: today) ?? today
+    }
+}
+
+// MARK: - Models
+
+struct TokenPair {
+    var input: Int
+    var output: Int
+}
+
+struct AgentCost: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let inputTokens: Int
+    let outputTokens: Int
+    var cost: Double {
+        Double(inputTokens) / 1e6 * CostRates.input + Double(outputTokens) / 1e6 * CostRates.output
+    }
+}
+
+struct DayCost: Equatable, Identifiable {
+    var id: Date { day }
+    let day: Date
+    let inputTokens: Int
+    let outputTokens: Int
+    var cost: Double {
+        Double(inputTokens) / 1e6 * CostRates.input + Double(outputTokens) / 1e6 * CostRates.output
+    }
+}
+
+// MARK: - Store
+
+/// Aggregates token usage across sources on a background serial queue and
+/// publishes sorted per-agent totals + per-day buckets. Refreshed lazily:
+/// only when the cost page is visible (on appear / period change / manual
+/// refresh), at most every 30s — never on the 2s roster poll.
+final class CostStore: ObservableObject {
+    static let shared = CostStore()
+    @Published private(set) var agents: [AgentCost] = []
+    @Published private(set) var days: [DayCost] = []
+    @Published private(set) var todayCost: Double = 0
+    @Published var period: CostPeriod = .sevenDays
+
+    private var lastRefresh = Date.distantPast
+    private var refreshing = false
+    private let queue = DispatchQueue(label: "agents-widget.cost", qos: .utility)
+
+    var totalCost: Double { agents.reduce(0) { $0 + $1.cost } }
+    var totalTokens: TokenPair {
+        agents.reduce(TokenPair(input: 0, output: 0)) {
+            TokenPair(input: $0.input + $1.inputTokens, output: $0.output + $1.outputTokens)
+        }
+    }
+
+    func refresh(force: Bool = false) {
+        if !force, Date().timeIntervalSince(lastRefresh) < 30 { return }
+        guard !refreshing else { return }
+        refreshing = true
+        lastRefresh = Date()
+        let period = self.period
+        queue.async { [weak self] in
+            let result = Self.aggregate(period: period)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.agents = result.agents
+                self.days = result.days
+                self.todayCost = result.todayCost
+                self.refreshing = false
+            }
+        }
+    }
+
+    // MARK: Aggregation (background queue only)
+
+    private struct AggregateResult {
+        var agents: [AgentCost]
+        var days: [DayCost]
+        var todayCost: Double
+    }
+
+    private static func aggregate(period: CostPeriod) -> AggregateResult {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        var byAgent: [String: TokenPair] = [:]
+        var byDay: [Date: TokenPair] = [:]
+
+        func add(agent: String, ts: Date, pair: TokenPair) {
+            let a = byAgent[agent] ?? TokenPair(input: 0, output: 0)
+            byAgent[agent] = TokenPair(input: a.input + pair.input, output: a.output + pair.output)
+            let d = cal.startOfDay(for: ts)
+            let b = byDay[d] ?? TokenPair(input: 0, output: 0)
+            byDay[d] = TokenPair(input: b.input + pair.input, output: b.output + pair.output)
+        }
+
+        // 1) Hermes profiles (sessions table has token totals)
+        let fm = FileManager.default
+        let profilesRoot = NSHomeDirectory() + "/.hermes/profiles"
+        if let dirs = try? fm.contentsOfDirectory(atPath: profilesRoot) {
+            let sinceTs = period.start.timeIntervalSince1970
+            for d in dirs {
+                let dbPath = profilesRoot + "/" + d + "/state.db"
+                guard fm.fileExists(atPath: dbPath) else { continue }
+                var db: OpaquePointer?
+                guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
+                      let db else { continue }
+                defer { sqlite3_close(db) }
+                var stmt: OpaquePointer?
+                guard sqlite3_prepare_v2(db, """
+                    SELECT started_at, input_tokens, output_tokens FROM sessions
+                    WHERE started_at >= ? AND started_at IS NOT NULL
+                    """, -1, &stmt, nil) == SQLITE_OK else { continue }
+                sqlite3_bind_double(stmt, 1, sinceTs)
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    let ts = sqlite3_column_double(stmt, 0)
+                    let pair = TokenPair(input: Int(sqlite3_column_int64(stmt, 1)),
+                                         output: Int(sqlite3_column_int64(stmt, 2)))
+                    add(agent: d, ts: Date(timeIntervalSince1970: ts), pair: pair)
+                }
+                sqlite3_finalize(stmt)
+            }
+        }
+
+        // 2) Claude Code session transcripts (per-message usage lines)
+        for (project, fileDays) in claudeBuckets(since: period.start) {
+            for (day, pair) in fileDays {
+                add(agent: claudeProjectName(project), ts: day, pair: pair)
+            }
+        }
+
+        // Sort: by dollars when rates are set, else by raw token volume
+        let sortedAgents = byAgent.map { key, t in
+            AgentCost(id: key, name: key, inputTokens: t.input, outputTokens: t.output)
+        }.sorted {
+            CostRates.configured
+                ? $0.cost > $1.cost
+                : ($0.inputTokens + $0.outputTokens) > ($1.inputTokens + $1.outputTokens)
+        }
+
+        // Dense day list (zeros included) oldest → today
+        var dayList: [DayCost] = []
+        for i in stride(from: period.days - 1, through: 0, by: -1) {
+            guard let d = cal.date(byAdding: .day, value: -i, to: today) else { continue }
+            let t = byDay[d] ?? TokenPair(input: 0, output: 0)
+            dayList.append(DayCost(day: d, inputTokens: t.input, outputTokens: t.output))
+        }
+
+        let todayPair = byDay[today] ?? TokenPair(input: 0, output: 0)
+        let todayCost = Double(todayPair.input) / 1e6 * CostRates.input
+                      + Double(todayPair.output) / 1e6 * CostRates.output
+        return AggregateResult(agents: sortedAgents, days: dayList, todayCost: todayCost)
+    }
+
+    // MARK: Claude Code transcript parsing
+
+    /// Per-file day buckets, cached by (path, mtime, size): the poller must
+    /// not re-read multi-megabyte transcripts. Cache is only touched from
+    /// the store's serial queue.
+    private static var claudeCache: [String: (mtime: Date, size: Int, days: [Date: TokenPair])] = [:]
+
+    private static let isoFrac: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let isoPlain = ISO8601DateFormatter()
+
+    private static func parseISO(_ s: String) -> Date? {
+        isoFrac.date(from: s) ?? isoPlain.date(from: s)
+    }
+
+    /// Claude munges the project cwd into a dash-joined directory name
+    /// (-Users-name-dev-agents-widget). Best-effort display name: the last
+    /// two path-ish components.
+    private static func claudeProjectName(_ dir: String) -> String {
+        let parts = dir.split(separator: "-").map(String.init)
+        guard parts.count >= 2 else { return dir }
+        return parts.suffix(2).joined(separator: "/")
+    }
+
+    private static func claudeBuckets(since: Date) -> [String: [Date: TokenPair]] {
+        let fm = FileManager.default
+        let root = NSHomeDirectory() + "/.claude/projects"
+        guard let projects = try? fm.contentsOfDirectory(atPath: root) else { return [:] }
+        var out: [String: [Date: TokenPair]] = [:]
+        for proj in projects {
+            let pdir = root + "/" + proj
+            guard let files = try? fm.contentsOfDirectory(atPath: pdir) else { continue }
+            var projectDays: [Date: TokenPair] = [:]
+            func merge(_ days: [Date: TokenPair]) {
+                for (d, t) in days where d >= since {
+                    let cur = projectDays[d] ?? TokenPair(input: 0, output: 0)
+                    projectDays[d] = TokenPair(input: cur.input + t.input, output: cur.output + t.output)
+                }
+            }
+            for f in files where f.hasSuffix(".jsonl") {
+                let path = pdir + "/" + f
+                guard let attrs = try? fm.attributesOfItem(atPath: path),
+                      let mtime = attrs[.modificationDate] as? Date,
+                      let size = (attrs[.size] as? NSNumber)?.intValue else { continue }
+                // A file last touched before the window cannot hold newer lines
+                if mtime < since { continue }
+                if let cached = claudeCache[path], cached.mtime == mtime, cached.size == size {
+                    merge(cached.days)
+                    continue
+                }
+                let parsed = parseClaudeFile(path: path, since: since)
+                if claudeCache.count > 512 { claudeCache.removeAll() }
+                claudeCache[path] = (mtime, size, parsed)
+                merge(parsed)
+            }
+            if !projectDays.isEmpty { out[proj] = projectDays }
+        }
+        return out
+    }
+
+    private static func parseClaudeFile(path: String, since: Date) -> [Date: TokenPair] {
+        let fm = FileManager.default
+        guard let attrs = try? fm.attributesOfItem(atPath: path),
+              let size = (attrs[.size] as? NSNumber)?.intValue, size <= 64 * 1024 * 1024,
+              let data = fm.contents(atPath: path),
+              let text = String(data: data, encoding: .utf8) else { return [:] }
+        let cal = Calendar.current
+        var out: [Date: TokenPair] = [:]
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            // Oversized lines are tool-result payloads, never usage records
+            guard line.count < 65536 else { continue }
+            guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let tsStr = obj["timestamp"] as? String,
+                  let ts = parseISO(tsStr), ts >= since,
+                  let msg = obj["message"] as? [String: Any],
+                  let usage = msg["usage"] as? [String: Any] else { continue }
+            // Cache-creation tokens are billed input; cache reads excluded
+            // (priced differently across providers — keep the number honest
+            // and conservative rather than mixing rates).
+            let tin = ((usage["input_tokens"] as? NSNumber)?.intValue ?? 0)
+                    + ((usage["cache_creation_input_tokens"] as? NSNumber)?.intValue ?? 0)
+            let tout = (usage["output_tokens"] as? NSNumber)?.intValue ?? 0
+            let day = cal.startOfDay(for: ts)
+            let cur = out[day] ?? TokenPair(input: 0, output: 0)
+            out[day] = TokenPair(input: cur.input + tin, output: cur.output + tout)
+        }
+        return out
+    }
+}

@@ -1,3 +1,38 @@
+## [0.3.0] — 2026-12-01
+
+### Added
+- Side icon navigation: the panel is now a multi-page shell (Roster / Cost /
+  Preferences) with a left rail — attention monitoring, money, and
+  configuration each get their own home instead of stacking onto one view.
+  Future pages (file tracking, budgets) have room to grow.
+- Cost page: per-agent token spend ranking, daily trend sparkline, and
+  Today / 7 days / 30 days periods. Dollars come from user-configured rates
+  ($ per 1M tokens); without rates, token counts show. Aggregated locally
+  from Hermes session DBs and Claude Code transcripts (read-only, cached,
+  only while the page is visible).
+- Refresh moved to the rail's foot — available from every page.
+- Navigation icons from the Lucide set (ISC license, see NOTICE.md) —
+  consistent line style matching the panel's visual language, rendered as
+  template NSImages so they tint with state.
+
+### Changed
+- Preferences consolidated into the panel (nav → gear) instead of a
+  standalone window; the icon's right-click "Preferences…" opens the panel
+  directly on that page.
+- Keyboard roster navigation (arrows / Return) now applies only on the
+  Roster page.
+- Unified panel size across all pages (460×560) — the popover no longer
+  resizes when switching pages.
+
+### Fixed
+- Green focus ring around the first nav icon (macOS draws keyboard focus
+  rings in the system accent color; nav is mouse-only, effect disabled).
+- Clicking a hermes row could focus the wrong terminal tab: TUI-to-profile
+  attribution now prefers the strong signal (process working directory
+  inside the profile) and only falls back to agent.log handles for
+  profiles the strong pass cannot place. Single-pass first-wins let an
+  unrelated process holding another profile's log steal the anchor.
+
 # Changelog
 
 All notable changes to this project are documented here.

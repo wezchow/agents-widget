@@ -399,12 +399,26 @@ final class HermesProvider: Provider {
         guard proc.terminationStatus == 0 else { return [:] }
         let out = String(data: data, encoding: .utf8) ?? ""
         let prefix = home + "/.hermes/profiles/"
-        var pidByProfile: [String: Int32] = [:]
+        // Parse lsof -Fn into per-process segments: (pid, fcwd, open files).
+        // Attribution is TWO passes (v0.3 fix): a process's fcwd inside
+        // profiles/<x>/ is a strong signal (that IS the profile's runtime);
+        // holding <x>/logs/agent.log is weaker — unrelated TUIs and helpers
+        // can hold another profile's log open, and single-pass first-wins
+        // attributed the wrong terminal (row click jumped to the wrong tab).
+        var segments: [(pid: Int32, fcwd: String?, files: [String])] = []
         var currentPid: Int32 = 0
+        var currentFcwd: String?
+        var currentFiles: [String] = []
         var nextIsCwd = false   // the n-line right after fcwd is that process's cwd
+        func flushSegment() {
+            guard currentPid != 0 else { return }
+            segments.append((currentPid, currentFcwd, currentFiles))
+            currentPid = 0; currentFcwd = nil; currentFiles = []
+        }
         for lineRaw in out.split(separator: "\n") {
             let line = String(lineRaw)
             if line.hasPrefix("p") {
+                flushSegment()
                 currentPid = Int32(line.dropFirst()) ?? 0
                 nextIsCwd = false
                 continue
@@ -414,23 +428,33 @@ final class HermesProvider: Provider {
             let path = String(line.dropFirst())
             if nextIsCwd {
                 nextIsCwd = false
-                // signal 1: cwd is exactly ~/.hermes/profiles/<x>[...]
-                if path.hasPrefix(prefix) {
-                    let rest = String(path.dropFirst(prefix.count))
-                    let name = String(rest.split(separator: "/")[0])
-                    if !name.isEmpty { pidByProfile[name] = pidByProfile[name] ?? currentPid }
-                }
-                continue
-            }
-            // signal 2 (any other open file): own profile's agent.log
-            if path.hasPrefix(prefix) {
-                let rest = String(path.dropFirst(prefix.count))
-                if rest.hasSuffix("/logs/agent.log") {
-                    let name = String(rest.split(separator: "/")[0])
-                    pidByProfile[name] = pidByProfile[name] ?? currentPid
-                }
+                currentFcwd = path
+            } else {
+                currentFiles.append(path)
             }
         }
+        flushSegment()
+        // Pass 1 — strong: the process's working directory IS the profile's
+        var strong: [String: Int32] = [:]
+        for seg in segments {
+            guard let cwd = seg.fcwd, cwd.hasPrefix(prefix) else { continue }
+            let rest = String(cwd.dropFirst(prefix.count))
+            let name = String(rest.split(separator: "/")[0])
+            if !name.isEmpty { strong[name] = strong[name] ?? seg.pid }
+        }
+        // Pass 2 — weak: an open handle on the profile's own agent.log,
+        // only for profiles the strong pass could not place
+        var weak: [String: Int32] = [:]
+        for seg in segments {
+            for f in seg.files where f.hasPrefix(prefix) {
+                let rest = String(f.dropFirst(prefix.count))
+                guard rest.hasSuffix("/logs/agent.log") else { continue }
+                let name = String(rest.split(separator: "/")[0])
+                if strong[name] == nil { weak[name] = weak[name] ?? seg.pid }
+            }
+        }
+        var pidByProfile = strong
+        for (name, pid) in weak where pidByProfile[name] == nil { pidByProfile[name] = pid }
         // profile → tty of its (first) TUI process
         var result: [String: String] = [:]
         for (profile, pid) in pidByProfile {

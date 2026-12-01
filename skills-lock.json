@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "skills": {
+    "information-architecture-and-navigation": {
+      "source": "jpoindexter/design-and-ai-skills",
+      "commit": "101dbc940f473699e676424b3f8ece6efcee59f1",
+      "sourceType": "github",
+      "skillPath": "design-system-skills/information-architecture-and-navigation/SKILL.md",
+      "computedHash": "7d4489c4371d6fc4ac83192b470252205ac7ec9841bb61f3d31130542fb4c8c0"
+    },
+    "navigation-patterns": {
+      "source": "Owl-Listener/designer-skills",
+      "commit": "42241ae6e1f74a536a731923b4ea3ec24a3a6a43",
+      "sourceType": "github",
+      "skillPath": "interaction-design/skills/navigation-patterns/SKILL.md",
+      "computedHash": "8c3621a27652067dc10159e7013ce436f01db7e3b6b873491fdd950c353a6ba2"
+    },
+    "ux-heuristics": {
+      "source": "wondelai/skills",
+      "commit": "436074a61568d7805e94607bdedec4a73784a6da",
+      "sourceType": "github",
+      "skillPath": "ux-heuristics/SKILL.md",
+      "computedHash": "42bf5673212445b63ec0db611cfef58429946b9038b8ba9a6d4397d6161ff93c"
+    }
+  }
+}

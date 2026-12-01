@@ -14,6 +14,8 @@ macOS 菜单栏应用：一眼看清本机运行的**各种** AI agent——谁�
 - **点击直达**：agent 的 TUI 还开着 → 直接聚焦它所在的 iTerm2/Terminal 标签页；没开 → Terminal 里 resume 会话
 - **行右键菜单**：Focus Terminal / Resume in New Window / Open Working Directory / Copy Session ID / **Pin to Top** / Hide This Agent
 - **Pin 置顶**：高频 agent 永踞面板首组，且不受 active-only 过滤影响
+- **左侧导航**（v0.3）：Roster / 成本 / 偏好设置三页 + 左侧 icon 导航——注意力监控、花钱、配置是频率不同的任务，各有其页而不是堆在一个视图里；未来页面（文件追踪、预算）有扩展空间
+- **成本仪表盘**（v0.3）：per-agent token 花费排名、每日趋势 sparkline、今日/7天/30天周期、可配置 $/1M token 单价——给 API 付费用户的"钱花哪儿了"答案（订阅额度类工具不覆盖此场景）。本地聚合 Hermes 会话库与 Claude Code 转录，只读、带缓存、仅页面可见时计算
 - **状态变迁通知**：新消息（默认开）/ 开始工作 / 完成 / 上下线（后三者默认关，Preferences 可开）
 - **通知节流聚合**：5 秒窗口内同类事件合并成一条（"3 agents started working: eva, planner, qa"）；"等你"事件永远单独即发
 - **四个数据源**（面板内可开关）：Claude Code（`~/.claude/sessions/*.json`，pid 存活 = 在线，`status=busy` = 工作中）/ Codex（rollout 文件，测试沙箱自动过滤）/ Hermes（`state.db` 只读 + TUI 进程发现）/ 自定义 HTTP（compact 契约，默认关）

@@ -94,6 +94,12 @@ enum DS {
     static let rowSpacing: CGFloat = 4
     static let rowMinHeight: CGFloat = 38
     static let panelPadding: CGFloat = 14
+
+    // Panel backdrop (drawn once by the shell, shared by every page)
+    static let panelGradient = LinearGradient(
+        colors: [Color(red: 0.078, green: 0.082, blue: 0.098),
+                 Color(red: 0.059, green: 0.063, blue: 0.078)],
+        startPoint: .top, endPoint: .bottom)
 }
 
 // MARK: - Settings store
@@ -349,6 +355,14 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         case 53:            // escape
             popover.close()
             return nil
+        default:
+            break
+        }
+        // Roster-only navigation: arrows/Return drive the agent list. On the
+        // cost and preferences pages the keys must reach text fields etc.
+        // (the NSTextView guard above already covers active editors).
+        guard NavState.shared.page == .roster else { return event }
+        switch event.keyCode {
         case 126:           // up arrow
             PanelSelection.shared.move(-1)
             return nil
@@ -416,7 +430,11 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         performAgentAction(agent)
     }
 
-    @objc private func openPreferences() { PreferencesWindowController.shared.show() }
+    @objc private func openPreferences() {
+        // v0.3: Preferences is a panel page — open the panel directly on it
+        NavState.shared.page = .prefs
+        if !popover.isShown { togglePanel() }
+    }
 
     @objc private func openWebUI() { NSWorkspace.shared.open(SettingsStore.officeURL) }
     @objc private func refreshNow() { NotificationCenter.default.post(name: .requestPoll, object: nil) }
@@ -426,6 +444,21 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
 extension Notification.Name {
     static let requestPoll = Notification.Name("AgentsWidgetRequestPoll")
+}
+
+// MARK: - Panel navigation (v0.3)
+// The panel is a multi-page shell with a left icon rail: Roster (attention),
+// Cost (money), Preferences (config). Tasks with different visiting
+// frequencies each get their own home instead of stacking onto one view —
+// the side-nav pattern scales to future pages (file tracking, budgets).
+
+enum Page: CaseIterable {
+    case roster, cost, prefs
+}
+
+final class NavState: ObservableObject {
+    static let shared = NavState()
+    @Published var page: Page = .roster
 }
 
 /// The SwiftUI icon shown in the menu bar (observable, driven by the poller)
@@ -515,38 +548,10 @@ final class PanelSelection: ObservableObject {
     }
 }
 
-/// Standalone Preferences window (opened from the icon's right-click menu)
-final class PreferencesWindowController: NSObject, NSWindowDelegate {
-    static let shared = PreferencesWindowController()
-    private var window: NSWindow?
-
-    func show() {
-        if let w = window {
-            w.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-        let w = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 420, height: 480),
-            styleMask: [.titled, .closable],
-            backing: .buffered, defer: false)
-        w.title = "Preferences"
-        w.isReleasedWhenClosed = false
-        w.delegate = self
-        w.contentView = NSHostingView(rootView: PreferencesView(poller: LivePollerHolder.poller))
-        w.center()
-        w.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        window = w
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        window = nil   // rebuild with fresh state next time
-    }
-}
-
-/// The settings UI, standalone (opened from the icon's right-click menu)
-struct PreferencesView: View {
+/// The settings page inside the panel (nav → gear). Formerly a standalone
+/// window; consolidated into the shell in v0.3 so all configuration lives
+/// behind the same navigation.
+struct PreferencesPage: View {
     @ObservedObject var poller: SeatPoller
     @AppStorage("srcVirtualOffice") private var srcVirtualOffice = false
     @AppStorage("srcClaudeCode") private var srcClaudeCode = true
@@ -632,7 +637,7 @@ struct PreferencesView: View {
             }
             .padding(16)
         }
-        .frame(width: 420, height: 480)
+        .frame(width: 460, height: 560)
     }
 
     private func save() {
@@ -651,11 +656,346 @@ struct PreferencesView: View {
 
 }
 
+// MARK: - Panel shell (v0.3 navigation)
+
+/// Root of the popover: left icon rail + the active page. The active nav
+/// item is marked by icon weight, a tinted well AND a leading light bar —
+/// distinguishable beyond color alone (accessibility + Trunk Test).
+struct PanelShell: View {
+    @ObservedObject private var nav = NavState.shared
+    let poller: SeatPoller
+
+    var body: some View {
+        HStack(spacing: 0) {
+            NavRail(poller: poller)
+            switch nav.page {
+            case .roster: PopupView(poller: poller)
+            case .cost:   CostPage()
+            case .prefs:  PreferencesPage(poller: poller)
+            }
+        }
+        .background(DS.panelGradient)
+    }
+}
+
+struct NavRail: View {
+    @ObservedObject private var nav = NavState.shared
+    @ObservedObject private var cost = CostStore.shared
+    let poller: SeatPoller
+
+    var body: some View {
+        VStack(spacing: 6) {
+            railButton(.roster, icon: "users", help: "Roster")
+            railButton(.cost, icon: "circle-dollar-sign", help: "Cost")
+            railButton(.prefs, icon: "settings", help: "Preferences")
+            Spacer(minLength: 12)
+            // Refresh lives at the rail's foot — available from every page
+            Button {
+                poller.poll()
+                CostStore.shared.refresh(force: true)
+            } label: {
+                IconView(name: "refresh-cw", size: 15)
+                    .foregroundStyle(Color(white: 0.42))
+                    .frame(width: 40, height: 40)
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .help("Refresh (re-reads all sources)")
+        }
+        .padding(.top, 14)
+        .padding(.bottom, 12)
+        .frame(width: 50)
+        .frame(maxHeight: .infinity)
+        .background(Color.white.opacity(0.018))
+        .overlay(alignment: .trailing) { Divider() }
+    }
+
+    /// Money is a fact, not an alarm: the cost icon carries a small amber dot
+    /// only once today's spend crosses a noticeable amount (rates set).
+    private var costAttention: Bool { CostRates.configured && cost.todayCost >= 10 }
+
+    @ViewBuilder private func railButton(_ page: Page, icon: String, help: String) -> some View {
+        Button {
+            nav.page = page
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 1.25)
+                        .fill(DS.working)
+                        .frame(width: 2.5, height: 18)
+                        .shadow(color: DS.working.opacity(0.45), radius: 3)
+                        .opacity(nav.page == page ? 1 : 0)
+                    IconView(name: icon, size: 16)
+                        .foregroundStyle(nav.page == page ? Color.primary : Color(white: 0.48))
+                        .frame(width: 40, height: 40)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9)
+                                .fill(nav.page == page ? Color.white.opacity(0.08) : .clear)
+                        )
+                }
+                if page == .cost && costAttention {
+                    Circle().fill(DS.needsYou)
+                        .frame(width: 5, height: 5)
+                        .shadow(color: DS.needsYou.opacity(0.7), radius: 2.5)
+                        .offset(x: -6, y: 7)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        // The first rail button becomes key view when the popover gains focus
+        // and macOS draws its focus ring in the system accent color — that
+        // was the mysterious "green box" on the roster icon. Nav is mouse-only.
+        .focusEffectDisabled()
+        .help(help)
+    }
+}
+
+/// Cost page — the "where did the money go" answer for API-paying users.
+/// Token counts come from local sources; dollars from user-set rates.
+/// Rendered only while visible; aggregation is lazy and cached.
+struct CostPage: View {
+    @ObservedObject private var store = CostStore.shared
+    @State private var inRateText: String = CostRates.input > 0 ? String(format: "%.2f", CostRates.input) : ""
+    @State private var outRateText: String = CostRates.output > 0 ? String(format: "%.2f", CostRates.output) : ""
+    @State private var saveNote = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if store.agents.isEmpty {
+                        emptyState
+                    } else {
+                        Text("By agent").sectionHeader()
+                        ForEach(store.agents.prefix(10)) { barRow($0) }
+                        if store.agents.count > 10 {
+                            Text("+ \(store.agents.count - 10) more")
+                                .font(.system(size: 10)).foregroundStyle(.tertiary)
+                                .padding(.leading, 144)
+                        }
+                        Text("Daily trend").sectionHeader()
+                        TrendChart(days: store.days, configured: CostRates.configured)
+                            .frame(height: 56)
+                            .padding(.horizontal, 2)
+                    }
+                    Divider().padding(.top, 16)
+                    ratesEditor
+                }
+                .padding(.horizontal, DS.panelPadding)
+                .padding(.vertical, 8)
+            }
+        }
+        .frame(width: 460, height: 560)
+        .onAppear { store.refresh() }
+        .onChange(of: store.period) { _, _ in store.refresh(force: true) }
+    }
+
+    // MARK: header
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text("API Spend").font(.system(size: 13, weight: .bold))
+                Spacer()
+                Picker("", selection: $store.period) {
+                    ForEach(CostPeriod.allCases) { p in Text(p.rawValue) }
+                }
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                .frame(width: 190)
+                .labelsHidden()
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                if CostRates.configured {
+                    Text("$").font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color(white: 0.66))
+                    Text(Self.money(store.totalCost))
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                    Text(store.period.rawValue.uppercased())
+                        .font(.system(size: 9.5, weight: .medium))
+                        .tracking(0.6)
+                        .foregroundStyle(Color(white: 0.42))
+                } else {
+                    Text(Self.tokens(store.totalTokens.input) + " in · "
+                         + Self.tokens(store.totalTokens.output) + " out")
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                }
+            }
+            Text("tokens × your rates · local only")
+                .font(.system(size: 9.5, design: .monospaced))
+                .foregroundStyle(Color(white: 0.46))
+        }
+        .padding(.horizontal, DS.panelPadding)
+        .padding(.vertical, 14)
+    }
+
+    // MARK: bars
+
+    private var maxValue: Double {
+        if CostRates.configured { return store.agents.map(\.cost).max() ?? 1 }
+        return store.agents.map { Double($0.inputTokens + $0.outputTokens) }.max() ?? 1
+    }
+
+    private func barRow(_ a: AgentCost) -> some View {
+        let value = CostRates.configured
+            ? a.cost : Double(a.inputTokens + a.outputTokens)
+        return HStack(spacing: 10) {
+            Text(a.name)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Color(white: 0.85))
+                .lineLimit(1).truncationMode(.middle)
+                .frame(width: 130, alignment: .leading)
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.05))
+                    Capsule().fill(DS.working.opacity(0.7))
+                        .frame(width: max(4, g.size.width * CGFloat(value / max(maxValue, 1))))
+                }
+            }
+            .frame(height: 7)
+            Text(CostRates.configured
+                 ? Self.money(a.cost)
+                 : Self.tokens(a.inputTokens + a.outputTokens))
+                .font(.system(size: 10.5, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(Color(white: 0.66))
+                .frame(width: 58, alignment: .trailing)
+        }
+        .padding(.vertical, 3)
+    }
+
+    private var emptyState: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("No token usage in this period.")
+                .font(.system(size: 11.5)).foregroundStyle(.secondary)
+            Text("Hermes and Claude Code sessions started inside the window appear here.")
+                .font(.system(size: 10.5)).foregroundStyle(.tertiary)
+        }
+        .padding(.top, 16)
+    }
+
+    // MARK: rates
+
+    private var ratesEditor: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Rates ($ per 1M tokens)").sectionHeader()
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("input").font(.system(size: 9.5)).foregroundStyle(.tertiary)
+                    TextField("e.g. 3.00", text: $inRateText)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                        .font(.system(size: 11, design: .monospaced))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("output").font(.system(size: 9.5)).foregroundStyle(.tertiary)
+                    TextField("e.g. 15.00", text: $outRateText)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                        .font(.system(size: 11, design: .monospaced))
+                }
+                Button("Save") { saveRates() }
+                    .controlSize(.small)
+            }
+            if !saveNote.isEmpty {
+                Text(saveNote)
+                    .font(.system(size: 10))
+                    .foregroundStyle(saveNote.hasPrefix("Saved") || saveNote.hasPrefix("Cleared")
+                                     ? DS.done : .orange)
+            }
+        }
+        .padding(.top, 12)
+    }
+
+    private func saveRates() {
+        let i = Double(inRateText.trimmingCharacters(in: .whitespaces)) ?? 0
+        let o = Double(outRateText.trimmingCharacters(in: .whitespaces)) ?? 0
+        guard i >= 0, o >= 0 else {
+            saveNote = "Rates must be positive numbers"
+            return
+        }
+        CostRates.input = i
+        CostRates.output = o
+        // Re-publish so every derived cost recomputes with the new rates
+        CostStore.shared.refresh(force: true)
+        saveNote = i == 0 && o == 0 ? "Cleared — showing token counts" : "Saved"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { saveNote = "" }
+    }
+
+    // MARK: formatters
+
+    static func money(_ v: Double) -> String {
+        v >= 100 ? String(format: "$%.0f", v) : String(format: "$%.2f", v)
+    }
+    static func tokens(_ v: Int) -> String {
+        if v >= 1_000_000 { return String(format: "%.1fM", Double(v) / 1e6) }
+        if v >= 1_000 { return String(format: "%.0fK", Double(v) / 1e3) }
+        return "\(v)"
+    }
+}
+
+/// Section label shared by the cost page
+extension Text {
+    func sectionHeader() -> some View {
+        self.font(.system(size: 9, weight: .heavy))
+            .tracking(1.3)
+            .foregroundStyle(Color(white: 0.42))
+            .textCase(.uppercase)
+            .padding(.top, 12)
+            .padding(.bottom, 6)
+    }
+}
+
+/// Daily-trend sparkline (violet line + soft gradient fill, newest point lit)
+struct TrendChart: View {
+    let days: [DayCost]
+    let configured: Bool
+
+    var body: some View {
+        GeometryReader { g in
+            let vals = days.map { configured ? $0.cost : Double($0.inputTokens + $0.outputTokens) }
+            let maxV = max(vals.max() ?? 1, 1)
+            let w = g.size.width, h = g.size.height
+            let step = days.count > 1 ? w / CGFloat(days.count - 1) : 0
+            let points = vals.enumerated().map { i, v in
+                CGPoint(x: CGFloat(i) * step, y: h - 4 - (h - 10) * CGFloat(v / maxV))
+            }
+            ZStack(alignment: .leading) {
+                if points.count > 1 {
+                    Path { p in
+                        p.move(to: CGPoint(x: points[0].x, y: h))
+                        for pt in points { p.addLine(to: pt) }
+                        p.addLine(to: CGPoint(x: points[points.count - 1].x, y: h))
+                        p.closeSubpath()
+                    }
+                    .fill(LinearGradient(colors: [DS.working.opacity(0.3), .clear],
+                                         startPoint: .top, endPoint: .bottom))
+                    Path { p in
+                        p.move(to: points[0])
+                        for pt in points.dropFirst() { p.addLine(to: pt) }
+                    }
+                    .stroke(DS.working, style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+                    Circle().fill(DS.working).frame(width: 4.5, height: 4.5)
+                        .position(points[points.count - 1])
+                } else if let only = points.first {
+                    Circle().fill(DS.working).frame(width: 4.5, height: 4.5).position(only)
+                }
+            }
+        }
+    }
+}
+
 /// Panel content host for the popover
 struct PopupRoot: View {
     @ObservedObject var poller = StatusBarState.shared
     var body: some View {
-        PopupView(poller: LivePollerHolder.poller)
+        PanelShell(poller: LivePollerHolder.poller)
     }
 }
 
@@ -1229,8 +1569,6 @@ struct PopupView: View {
 
     init(poller: SeatPoller) {
         self.poller = poller
-        _panelMetrics = State(initialValue: PopupView.computeMetrics(
-            agents: [], activeOnly: false))
     }
 
     var body: some View {
@@ -1255,16 +1593,8 @@ struct PopupView: View {
                     .controlSize(.mini)
                     .tint(Color(red: 0.42, green: 0.42, blue: 0.47))
                     .labelsHidden()
-                // Refresh as a compact icon at the far right of the header
-                Button {
-                    poller.poll()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
-                .help("Refresh (⌘R)")
+                // Refresh moved to the nav rail's foot (v0.3): one place,
+                // available from every page
             }
             .padding(.horizontal, DS.panelPadding).padding(.vertical, 12)
 
@@ -1295,7 +1625,7 @@ struct PopupView: View {
                 }
             }
             .padding(.trailing, 10)
-            .frame(height: panelMetrics.listHeight)
+            .frame(maxHeight: .infinity)
 
             Divider()
 
@@ -1313,14 +1643,10 @@ struct PopupView: View {
             .padding(.horizontal, DS.panelPadding)
             .padding(.vertical, 6)
         }
-        .frame(width: panelMetrics.width)
-        .background(
-            LinearGradient(colors: [Color(red: 0.078, green: 0.082, blue: 0.098),
-                                    Color(red: 0.059, green: 0.063, blue: 0.078)],
-                           startPoint: .top, endPoint: .bottom)
-        )
+        // Unified panel size (v0.3): every page shares one fixed frame so the
+        // popover never jumps when switching pages (user direction).
+        .frame(width: 460, height: 560)
         .onAppear {
-            panelMetrics = PopupView.computeMetrics(agents: poller.agents, activeOnly: activeOnly)
             PanelSelection.shared.update(rows: flatRows)
         }
         .onChange(of: poller.agents) { _, _ in
@@ -1364,23 +1690,6 @@ struct PopupView: View {
         all.filter { !HiddenAgents.contains($0.id) }
            .filter { !activeOnly || $0.thinking || $0.unreadDM > 0 || $0.needsYou
                       || PinnedAgents.contains($0.id) }
-    }
-
-    /// Cached panel metrics — recomputing frame sizes from @Published data on
-    /// every poll tick drives a DisplayList update storm (~12% CPU measured).
-    /// Refreshed at most every 30s, same pattern as the tooltip cache.
-    @State private var panelMetrics: PanelMetrics
-    struct PanelMetrics {
-        var listHeight: CGFloat = 440
-        var width: CGFloat = 460
-    }
-    static func computeMetrics(agents: [AgentSnapshot], activeOnly: Bool) -> PanelMetrics {
-        let rows = agents.filter { !activeOnly || $0.thinking || $0.unreadDM > 0 || $0.needsYou }.count
-        let groups = Set(agents.map(\.team)).count
-        let h = CGFloat(min(max(300, 48 + groups * 30 + rows * 48), 700))
-        let longest = agents.map { "\($0.name)  \($0.detail)" }.max(by: { $0.count < $1.count })?.count ?? 0
-        let w = CGFloat(min(max(420, 300 + longest * 6), 640))
-        return PanelMetrics(listHeight: h, width: w)
     }
 
     static var appVersion: String {

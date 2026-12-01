@@ -7,7 +7,12 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "AgentsWidget",
-            path: "AgentsWidget/App"
+            path: "AgentsWidget/App",
+            resources: [
+                // Lucide icon SVGs (ISC license, see NOTICE.md) — rendered as
+                // template NSImages so they tint with SwiftUI foreground styles
+                .process("Resources")
+            ]
         )
     ]
 )
