@@ -6,8 +6,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # CI checkouts are shallow and tagless — fetch tags first when possible,
-# fall back to 0.0.0-dev so smoke builds still pass
-if ! git rev-parse --git-dir >/dev/null 2>&1; then
+# fall back to 0.0.0-dev so smoke builds still pass. An explicit VERSION
+# env var (e.g. VERSION=0.3.0-dev for evaluation builds) overrides.
+if [ -n "${VERSION:-}" ]; then
+  :
+elif ! git rev-parse --git-dir >/dev/null 2>&1; then
   VERSION="0.0.0-dev"
 else
   git fetch --tags --quiet 2>/dev/null || true
@@ -28,6 +31,17 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 
 cp .build/release/AgentsWidget "$APP/Contents/MacOS/AgentsWidget"
+
+# SPM resource bundle (Lucide SVGs since v0.3). Bundle.module resolves it
+# from Bundle.main's Resources directory — without this copy the release app
+# ships without icons and IconView silently falls back to placeholders.
+RES_BUNDLE=".build/release/AgentsWidget_AgentsWidget.bundle"
+if [ -d "$RES_BUNDLE" ]; then
+  mkdir -p "$APP/Contents/Resources"
+  cp -R "$RES_BUNDLE" "$APP/Contents/Resources/"
+else
+  echo "warning: no SPM resource bundle found — icons will be missing" >&2
+fi
 
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
