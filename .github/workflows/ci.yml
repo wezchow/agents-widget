@@ -35,19 +35,28 @@ jobs:
           # Uses python3 (macOS runners ship BSD grep without -P support).
           python3 - <<'PY'
           import re, subprocess, sys
+          # README.zh-CN.md is the localized README; the language-switch line in
+          # README.md carries the language's native name ("简体中文") by convention
+          EXEMPT = {'README.zh-CN.md'}
           bad = []
           for f in subprocess.run(['git', 'ls-files'], capture_output=True,
                                   text=True).stdout.split():
+              if f in EXEMPT:
+                  continue
               if not re.search(r'\.(swift|md|sh|plist)$', f):
                   continue
               try:
-                  text = open(f, encoding='utf-8').read()
+                  lines = open(f, encoding='utf-8').read().splitlines()
               except Exception:
                   continue
-              if re.search(r'[\u4e00-\u9fff]', text):
+              # allow the language-switch line's native language name
+              cjk_lines = [i for i, l in enumerate(lines)
+                           if re.search(r'[\u4e00-\u9fff]', l)
+                           and 'README.zh-CN.md' not in l]
+              if cjk_lines:
                   bad.append(f)
           if bad:
               print('CJK characters found in:', *bad, sep='\n  ')
               sys.exit(1)
-          print('English-only policy: OK')
+          print('English-only policy: OK (zh-CN README exempted)')
           PY

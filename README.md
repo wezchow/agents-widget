@@ -1,5 +1,7 @@
 # Agents Widget
 
+**English** | [简体中文](README.zh-CN.md)
+
 A macOS menu bar app that shows, at a glance, what **every kind of** AI agent on your machine is doing — who is online, who is working, who has unread messages for you, and who is asleep.
 
 **Multi-agent support (v0.3+)** — four built-in data sources, toggleable in the panel:
@@ -148,6 +150,12 @@ server/
 - [ ] Row click → jump to the exact session (Terminal/iTerm2 pane targeting)
 - [ ] Prebuilt GitHub Releases + notarization (currently ad-hoc; first open needs right-click → Open)
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) — zero-warning builds, English-only
+repo, no proprietary names in test data, one CHANGELOG entry per version.
+Bug reports and PR templates live under `.github/`.
+
 ## License
 
-MIT
+MIT — see [LICENSE](LICENSE).
