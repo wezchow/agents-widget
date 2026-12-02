@@ -1308,10 +1308,28 @@ final class SeatPoller: ObservableObject {
 
     private func applySnapshot(_ all: [AgentSnapshot], errors: [String: String]) {
         let events = detectTransitions(all)
-        agents = all
-        sourceErrors = errors
-        connected = !errors.isEmpty || !all.isEmpty
-        lastError = errors.values.first
+        // Row insertions/removals animate (slide from/to the leading edge).
+        // The animation context is created ONLY when the row structure
+        // actually changed (rows added/removed or moved between attention
+        // groups) — an unconditional withAnimation on every 2s poll kept
+        // Core Animation transactions hot and cost measurable CPU even
+        // when nothing was animating. Identity-persisting rows update in
+        // place; detail-text changes never replay the slide.
+        let newKeys = Set(all.map { "\($0.id)|\($0.groupRank)" })
+        let oldKeys = Set(agents.map { "\($0.id)|\($0.groupRank)" })
+        if newKeys != oldKeys {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                agents = all
+                sourceErrors = errors
+                connected = !errors.isEmpty || !all.isEmpty
+                lastError = errors.values.first
+            }
+        } else {
+            agents = all
+            sourceErrors = errors
+            connected = !errors.isEmpty || !all.isEmpty
+            lastError = errors.values.first
+        }
         if !events.isEmpty { onTransitions?(events) }
         scheduleNext()
     }
@@ -1357,6 +1375,20 @@ final class SeatPoller: ObservableObject {
         if agents.contains(where: { $0.thinking }) { return .thinking }
         if agents.contains(where: { $0.online }) { return .idle }
         return .allOffline
+    }
+}
+
+extension AgentSnapshot {
+    /// Attention-group rank (0 = Pinned … 5 = Offline) — the single input the
+    /// roster's grouping derives from. The poller diffs this to decide when
+    /// a structural change (and thus a row transition animation) happened.
+    var groupRank: Int {
+        if PinnedAgents.contains(id) { return 0 }
+        if needsYou { return 1 }
+        if unreadDM > 0 { return 2 }
+        if thinking { return 3 }
+        if online { return 4 }
+        return 5
     }
 }
 
@@ -1663,7 +1695,10 @@ struct PopupView: View {
     private func toggleCollapse(_ team: String) {
         var s = collapsedTeams
         if s.contains(team) { s.remove(team) } else { s.insert(team) }
-        collapsedTeamsRaw = s.joined(separator: "\u{1f}")
+        // Collapse/expand animates the rows in/out with the same slide
+        withAnimation(.easeInOut(duration: 0.25)) {
+            collapsedTeamsRaw = s.joined(separator: "\u{1f}")
+        }
     }
 
     init(poller: SeatPoller) {
@@ -1692,6 +1727,9 @@ struct PopupView: View {
                     .controlSize(.mini)
                     .tint(DS.working)
                     .labelsHidden()
+                    // Filtering (active-only) animates row removals with the
+                    // same slide-out as data-driven removals
+                    .animation(.easeInOut(duration: 0.25), value: activeOnly)
                 // Refresh moved to the nav rail's foot (v0.3): one place,
                 // available from every page
             }
@@ -1713,6 +1751,10 @@ struct PopupView: View {
                                         // snapshot — keep the keyboard roster in sync here too
                                         PanelSelection.shared.update(rows: flatRows)
                                     }
+                                    // Rows slide in from the leading edge and slide back out to
+                                    // it (with a soft fade) — applied by the poller's
+                                    // withAnimation on snapshot application
+                                    .transition(.move(edge: .leading).combined(with: .opacity))
                                 }
                             }
                         }

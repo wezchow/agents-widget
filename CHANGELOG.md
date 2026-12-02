@@ -32,6 +32,14 @@
   in the competitive research: needs-input with no context).
 - The menu-bar icon's right-click menu gains a stuck section (hourglass
   icon) between needs-you and done — same one-click jump to the terminal.
+- Roster row transitions: rows slide in from the leading edge (with a soft
+  fade) when an agent appears, and slide back out when it disappears —
+  data-driven (poller snapshots), group collapses/expansions, and the
+  Active Only filter all use the same motion. The animation context is
+  created only when the row structure actually changed (row set or
+  attention-group membership) — an unconditional withAnimation on every
+  2s poll kept Core Animation transactions hot; the guarded form measures
+  identical idle CPU to the pre-animation build (A/B verified).
 - Cost page loading skeleton: the first aggregation of a window takes a
   second or two (hundreds of session files); the page now shows a quiet
   shimmer of placeholder bars instead of a frozen panel. Subsequent
