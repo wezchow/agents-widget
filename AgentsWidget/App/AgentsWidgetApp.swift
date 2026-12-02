@@ -1587,22 +1587,22 @@ struct PopupView: View {
             // Header: attention dashboard (numbers with semantic colors)
             HStack(alignment: .firstTextBaseline, spacing: 16) {
                 headerStat(count: poller.agents.filter { $0.needsYou }.count,
-                           label: "need you", color: DS.needsYou, glow: true)
+                           label: "Need You", color: DS.needsYou, glow: true)
                 headerStat(count: poller.agents.filter { !$0.needsYou && $0.unreadDM > 0 }.count,
-                           label: "done", color: DS.done)
+                           label: "Done", color: DS.done)
                 headerStat(count: poller.agents.filter { $0.thinking }.count,
-                           label: "working", color: DS.working)
+                           label: "Working", color: DS.working)
                 Spacer()
                 if !poller.connected {
                     Label(poller.lastError ?? "offline", systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 10)).foregroundStyle(.red)
                         .lineLimit(1).truncationMode(.middle)
                 }
-                Text("active only").font(.system(size: 10)).foregroundStyle(.tertiary)
+                Text("Active Only").font(.system(size: 10)).foregroundStyle(.tertiary)
                 Toggle("", isOn: $activeOnly)
                     .toggleStyle(.switch)
                     .controlSize(.mini)
-                    .tint(Color(red: 0.42, green: 0.42, blue: 0.47))
+                    .tint(DS.working)
                     .labelsHidden()
                 // Refresh moved to the nav rail's foot (v0.3): one place,
                 // available from every page
