@@ -1751,10 +1751,12 @@ struct PopupView: View {
                                         // snapshot — keep the keyboard roster in sync here too
                                         PanelSelection.shared.update(rows: flatRows)
                                     }
-                                    // Rows slide in from the leading edge and slide back out to
-                                    // it (with a soft fade) — applied by the poller's
-                                    // withAnimation on snapshot application
-                                    .transition(.move(edge: .leading).combined(with: .opacity))
+                                    // Rows slide in from the RIGHT (trailing
+                                    // edge, moving left into place) and exit
+                                    // to the RIGHT — per user direction.
+                                    // (The first version used .leading, the
+                                    // mirror of what was asked.)
+                                    .transition(.move(edge: .trailing).combined(with: .opacity))
                                 }
                             }
                         }
