@@ -33,7 +33,8 @@
 - The menu-bar icon's right-click menu gains a stuck section (hourglass
   icon) between needs-you and done — same one-click jump to the terminal.
 - The working-state menu-bar icon switched from the SF Symbols brain to the
-  Lucide "bot" — one icon family across the whole app. Icon tinting moved
+  Lucide "waypoints" (a node network — the several-agents-in-parallel
+  metaphor), larger than the previous bot (15/16pt vs 13/14pt). Icon tinting moved
   to NSImage-level compositing (cached per name+color): SwiftUI
   foregroundStyle does not reliably tint template NSImages inside an
   NSStatusItem-hosted view (the bot rendered invisible — verified by

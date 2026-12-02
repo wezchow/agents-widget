@@ -1478,14 +1478,14 @@ struct GlowDot: View {
 }
 
 /// Menu-bar working icon with a gentle sine pulse — stateless TimelineView,
-/// immune to view rebuilds. Uses the Lucide "bot" (same ISC-licensed set as
-/// the nav rail) instead of the SF Symbols brain — one consistent icon
-/// family across the whole app.
+/// immune to view rebuilds. Uses the Lucide "waypoints" (same ISC-licensed
+/// set as the nav rail) — a node network, the "several agents working in
+/// parallel" metaphor; uncommon and legible at menu-bar size.
 struct PulsingBrain: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 0.08)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
-            IconView("bot", size: 13, tint: DS.working)
+            IconView("waypoints", size: 15, tint: DS.working)
                 .opacity(0.65 + 0.35 * CGFloat((sin(t * 2.2) + 1) / 2))
         }
     }
@@ -1530,7 +1530,7 @@ struct StatusBarIcon: View {
         case .thinking:
             // blue — working (pulsing bot icon + count)
             HStack(spacing: 1) {
-                IconView("bot", size: 14, tint: .blue)
+                IconView("waypoints", size: 16, tint: .blue)
                     .offset(y: pulse ? -1.5 : 1)
                     .animation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true), value: pulse)
                     .onAppear { pulse = true }
