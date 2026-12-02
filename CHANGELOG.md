@@ -32,6 +32,11 @@
   in the competitive research: needs-input with no context).
 - The menu-bar icon's right-click menu gains a stuck section (hourglass
   icon) between needs-you and done — same one-click jump to the terminal.
+- Cost page loading skeleton: the first aggregation of a window takes a
+  second or two (hundreds of session files); the page now shows a quiet
+  shimmer of placeholder bars instead of a frozen panel. Subsequent
+  refreshes keep the old data visible (no skeleton flash over known
+  numbers).
 - The working-state menu-bar icon switched from the SF Symbols brain to the
   Lucide "waypoints" (a node network — the several-agents-in-parallel
   metaphor), larger than the previous bot (15/16pt vs 13/14pt). Icon tinting moved

@@ -89,6 +89,11 @@ final class CostStore: ObservableObject {
     @Published private(set) var days: [DayCost] = []
     @Published private(set) var todayCost: Double = 0
     @Published var period: CostPeriod = .sevenDays
+    /// True while an aggregation pass is running AND no data has been
+    /// published yet for the current period — drives the loading skeleton.
+    /// Subsequent refreshes (30s cache, period switches) keep the old data
+    /// visible instead of flashing a skeleton over known numbers.
+    @Published private(set) var isLoading = true
 
     private var lastRefresh = Date.distantPast
     private var refreshing = false
@@ -116,6 +121,8 @@ final class CostStore: ObservableObject {
         refreshing = true
         lastRefresh = Date()
         let period = self.period
+        if agents.isEmpty { isLoading = true }
+        print("[cost] aggregation start (period=\(period.rawValue), showSkeleton=\(agents.isEmpty))")
         queue.async { [weak self] in
             let result = Self.aggregate(period: period)
             DispatchQueue.main.async {
@@ -124,6 +131,8 @@ final class CostStore: ObservableObject {
                 self.days = result.days
                 self.todayCost = result.todayCost
                 self.refreshing = false
+                self.isLoading = false
+                print("[cost] published \(result.agents.count) agents, skeleton cleared")
                 if self.pendingRefresh {
                     self.pendingRefresh = false
                     self.refresh(force: true)

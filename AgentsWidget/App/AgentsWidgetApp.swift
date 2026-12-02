@@ -765,6 +765,78 @@ struct NavRail: View {
     }
 }
 
+/// Loading skeleton for the cost page — placeholder bars with a soft
+/// shimmer sweep. TimelineView-driven (stateless, poll-tick immune), low
+/// frame budget (10fps is plenty for a shimmer).
+struct ProgressPlaceholder: View {
+    private let rows: [CGFloat] = [0.86, 0.64, 0.42, 0.30, 0.22, 0.14]
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.1)) { context in
+            let phase = (context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4)) / 1.4
+            VStack(alignment: .leading, spacing: 0) {
+                Text("BY AGENT")
+                    .font(.system(size: 9, weight: .heavy)).tracking(1.3)
+                    .foregroundStyle(Color(white: 0.42))
+                    .padding(.top, 14).padding(.bottom, 8)
+                ForEach(0..<rows.count, id: \.self) { i in
+                    bar(width: rows[i], phase: phase, index: i)
+                }
+                Text("DAILY TREND")
+                    .font(.system(size: 9, weight: .heavy)).tracking(1.3)
+                    .foregroundStyle(Color(white: 0.42))
+                    .padding(.top, 18).padding(.bottom, 8)
+                // trend chart placeholder: a flat dim band
+                Capsule().fill(Color.white.opacity(0.04))
+                    .frame(height: 40)
+                    .shimmer(phase: phase)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, DS.panelPadding)
+        }
+    }
+
+    private func bar(width: CGFloat, phase: Double, index: Int) -> some View {
+        HStack(spacing: 10) {
+            Capsule().fill(Color.white.opacity(0.05))
+                .frame(width: 130, height: 8)
+                .shimmer(phase: phase, delay: Double(index) * 0.06)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 5)
+    }
+}
+
+/// Shimmer highlight sweep across a shape — a moving diagonal band of
+/// slightly lighter fill. Kept subtle (opacity 0.03-0.05 range).
+private struct ShimmerModifier: ViewModifier {
+    let phase: Double
+    var delay: Double = 0
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(
+                GeometryReader { g in
+                    let p = (phase + delay).truncatingRemainder(dividingBy: 1.0)
+                    let x = -g.size.width + p * g.size.width * 2.2
+                    Rectangle()
+                        .fill(Color.white.opacity(0.04))
+                        .frame(width: g.size.width * 0.35)
+                        .offset(x: x)
+                        .blur(radius: 6)
+                }
+                .allowsHitTesting(false)
+            )
+            .clipped()
+    }
+}
+
+extension View {
+    func shimmer(phase: Double, delay: Double = 0) -> some View {
+        modifier(ShimmerModifier(phase: phase, delay: delay))
+    }
+}
+
 /// Cost page — the "where did the money go" answer for API-paying users.
 /// Token counts come from local sources; dollars from user-set rates.
 /// Rendered only while visible; aggregation is lazy and cached.
@@ -778,28 +850,36 @@ struct CostPage: View {
         VStack(spacing: 0) {
             header
             Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if store.agents.isEmpty {
-                        emptyState
-                    } else {
-                        Text("By agent").sectionHeader()
-                        ForEach(store.agents.prefix(10)) { barRow($0) }
-                        if store.agents.count > 10 {
-                            Text("+ \(store.agents.count - 10) more")
-                                .font(.system(size: 10)).foregroundStyle(.tertiary)
-                                .padding(.leading, 144)
+            if store.isLoading {
+                // First aggregation of the window can take a second or two
+                // (scanning hundreds of session files); a bare frozen panel
+                // reads as a broken click. A quiet shimmer of placeholder
+                // bars says "working" without stealing attention.
+                ProgressPlaceholder()
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if store.agents.isEmpty {
+                            emptyState
+                        } else {
+                            Text("By agent").sectionHeader()
+                            ForEach(store.agents.prefix(10)) { barRow($0) }
+                            if store.agents.count > 10 {
+                                Text("+ \(store.agents.count - 10) more")
+                                    .font(.system(size: 10)).foregroundStyle(.tertiary)
+                                    .padding(.leading, 144)
+                            }
+                            Text("Daily trend").sectionHeader()
+                            TrendChart(days: store.days, configured: CostRates.configured)
+                                .frame(height: 56)
+                                .padding(.horizontal, 2)
                         }
-                        Text("Daily trend").sectionHeader()
-                        TrendChart(days: store.days, configured: CostRates.configured)
-                            .frame(height: 56)
-                            .padding(.horizontal, 2)
+                        Divider().padding(.top, 16)
+                        ratesEditor
                     }
-                    Divider().padding(.top, 16)
-                    ratesEditor
+                    .padding(.horizontal, DS.panelPadding)
+                    .padding(.vertical, 8)
                 }
-                .padding(.horizontal, DS.panelPadding)
-                .padding(.vertical, 8)
             }
         }
         .frame(width: 460, height: 560)
