@@ -63,6 +63,18 @@
   resizes when switching pages.
 
 ### Fixed
+- Agent states were very inaccurate, two causes:
+  1. An open TUI counted as "online" — but a terminal window left open
+     for days is not an agent. 13 of 23 open TUIs belonged to profiles
+     silent for 40-72 hours; they now show idle/offline based on actual
+     session activity (the TUI only keeps the row visible and clickable).
+  2. The 5-minute state.db mtime skip hid recently-active agents whose
+     db was quiet for longer; the skip now matches the online window
+     (30 min), so a profile that can be online is never filtered out.
+- Detail lines no longer show paths: activity descriptions are stripped
+  to readable verb phrases ("terminal command running (355s elapsed)",
+  "receiving stream response"); titles read as the "what"; idle TUIs say
+  "stale TUI · session quiet" instead of a cwd fragment.
 - Green focus ring around the first nav icon (macOS draws keyboard focus
   rings in the system accent color; nav is mouse-only, effect disabled).
 - Clicking a hermes row could focus the wrong terminal tab: TUI-to-profile

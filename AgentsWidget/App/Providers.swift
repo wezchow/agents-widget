@@ -496,10 +496,15 @@ final class HermesProvider: Provider {
             // those must stay visible (an open TUI is an open agent).
             let tuiTTY = liveTUIs[d]
             let tuiOpen = tuiTTY != nil
+            // Performance skip: profiles with no open TUI whose state.db has
+            // been untouched for 30 minutes cannot be online (online requires
+            // a lease or activity within 30 min — either writes the db).
+            // Was 5 minutes, which hid recently-active agents from the panel
+            // ("status very inaccurate") while saving negligible CPU.
             if !tuiOpen, dbExists,
                let attrs = try? fm.attributesOfItem(atPath: db),
                let mtime = attrs[.modificationDate] as? Date,
-               Date().timeIntervalSince(mtime) > 300 { continue }
+               Date().timeIntervalSince(mtime) > 1800 { continue }
             var dbp: OpaquePointer?
             guard sqlite3_open_v2(db, &dbp, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let dbp else { continue }
             defer { sqlite3_close(dbp) }
@@ -574,8 +579,15 @@ final class HermesProvider: Provider {
             }
             sqlite3_finalize(stmt)
 
-            var online = leaseCount > 0 || (lastActivity > 0 && now - lastActivity < 1800)
-            if tuiOpen { online = true }   // an open TUI is an online agent, even idle
+            let online = leaseCount > 0 || (lastActivity > 0 && now - lastActivity < 1800)
+            // TUI semantics fix (v0.3): a terminal window left open for days
+            // is NOT an online agent — 13 of 23 open TUIs here belonged to
+            // profiles silent for 40-72 hours. An open TUI only keeps the
+            // agent VISIBLE (row stays, click-to-focus still works), with
+            // state derived from actual session activity. A TUI whose
+            // session went silent shows idle (recent) or offline (stale).
+            let tuiSessionActive = leaseCount > 0
+                || (lastActivity > 0 && now - lastActivity < 1800)
             // Stuck detection (v0.3), three signals from the lease lifecycle:
             //   frozen  — active lease, but the session went silent 4+ min ago
             //             (hermes touches last_activity_at on every step of a
@@ -603,24 +615,44 @@ final class HermesProvider: Provider {
             let waitingWords = ["waiting", "requires input", "needs input", "asked", "question"]
             let descSignalsWait = waitingWords.contains { lastDesc.lowercased().contains($0) }
             let ageMin = lastActivity > 0 ? Int((now - lastActivity) / 60) : -1
-            // detail: activity description (preferred) or title, then age
+            // Detail line = "what is it doing" (human-readable activity), NOT
+            // paths — the cwd-tail title already covers location and raw
+            // activity descriptions mostly embed paths users don't read
+            // (user feedback: "the path under the name has nothing to do
+            // with the agent"). Prefer: action verb phrase → session title
+            // → idle descriptor.
             var detail = ""
-            // Compact detail: activity descriptions often embed absolute paths —
-            // shorten to basename segments to keep one clean line
-            func compact(_ s: String) -> String {
+            /// Turn an activity description into a readable phrase: keep the
+            /// verb prefix ("terminal command running", "receiving stream
+            /// response"), drop embedded paths, keep a short duration.
+            func readable(_ s: String) -> String {
                 var out = s
-                // collapse /abs/path/.../leaf → …/leaf
-                if let r = try? NSRegularExpression(pattern: #"(/[^/ ]+){2,}/([^/ ]+)"#) {
-                    out = r.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out),
-                                                      withTemplate: "…/$2")
-                }
-                return out
+                // strip absolute paths entirely
+                out = out.replacingOccurrences(
+                    of: #"(/[^/ ]*)+/?[^\s]*"#,
+                    with: "",
+                    options: .regularExpression)
+                // collapse leftover double spaces / separators
+                out = out.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+                    .replacingOccurrences(of: "()", with: "")
+                return out.trimmingCharacters(in: .whitespaces)
             }
-            if !lastDesc.isEmpty { detail += "\(compact(lastDesc)) · " }
-            else if let t = lastTitle, !t.isEmpty { detail += "\(compact(String(t.prefix(36)))) · " }
-            if ageMin >= 0 { detail += ageMin < 1 ? "just now" : "\(ageMin)m ago" }
-            if leaseCount == 0 && detail.isEmpty {
-                detail = tuiOpen ? "TUI open, idle" : "\(active) sessions"
+            let phrase = readable(lastDesc)
+            if !phrase.isEmpty {
+                detail += phrase
+            } else if let t = lastTitle, !t.isEmpty {
+                // title may be Chinese/task text — it IS the "what", keep it
+                let tt = String(t.prefix(30))
+                detail += tt
+            }
+            if ageMin >= 0 {
+                let age = ageMin < 1 ? "just now" : (ageMin < 60 ? "\(ageMin)m ago" : "\(ageMin / 60)h ago")
+                detail += detail.isEmpty ? age : " · \(age)"
+            }
+            if detail.isEmpty {
+                detail = tuiOpen
+                    ? (tuiSessionActive ? "idle · TUI open" : "stale TUI · session quiet")
+                    : "\(active) sessions"
             }
             if mayBeStuck {
                 detail = stuckReason + detail
