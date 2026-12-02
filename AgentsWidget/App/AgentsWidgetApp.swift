@@ -723,20 +723,13 @@ struct NavRail: View {
             nav.page = page
         } label: {
             ZStack(alignment: .topTrailing) {
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 1.25)
-                        .fill(DS.working)
-                        .frame(width: 2.5, height: 18)
-                        .shadow(color: DS.working.opacity(0.45), radius: 3)
-                        .opacity(nav.page == page ? 1 : 0)
-                    IconView(name: icon, size: 16)
-                        .foregroundStyle(nav.page == page ? Color.primary : Color(white: 0.48))
-                        .frame(width: 40, height: 40)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9)
-                                .fill(nav.page == page ? Color.white.opacity(0.08) : .clear)
-                        )
-                }
+                IconView(name: icon, size: 16)
+                    .foregroundStyle(nav.page == page ? Color.primary : Color(white: 0.48))
+                    .frame(width: 40, height: 40)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9)
+                            .fill(nav.page == page ? Color.white.opacity(0.08) : .clear)
+                    )
                 if page == .cost && costAttention {
                     Circle().fill(DS.needsYou)
                         .frame(width: 5, height: 5)
