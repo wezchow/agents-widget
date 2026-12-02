@@ -815,7 +815,13 @@ struct CostPage: View {
                 Text("API Spend").font(.system(size: 13, weight: .bold))
                 Spacer()
                 Picker("", selection: $store.period) {
-                    ForEach(CostPeriod.allCases) { p in Text(p.rawValue) }
+                    // .tag is REQUIRED: without it the segmented control
+                    // never writes the selection back (classic SwiftUI trap —
+                    // clicks moved the highlight but store.period never
+                    // changed, so the data never re-aggregated)
+                    ForEach(CostPeriod.allCases) { p in
+                        Text(p.rawValue).tag(p)
+                    }
                 }
                 .pickerStyle(.segmented)
                 .controlSize(.small)

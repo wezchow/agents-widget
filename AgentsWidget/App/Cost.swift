@@ -101,9 +101,18 @@ final class CostStore: ObservableObject {
         }
     }
 
+    /// A refresh requested while one is running is COALESCED, not dropped:
+    /// the in-flight pass was started with the old period — a period change
+    /// arriving mid-flight must re-aggregate afterwards or the page shows
+    /// stale numbers until the next manual refresh.
+    private var pendingRefresh = false
+
     func refresh(force: Bool = false) {
         if !force, Date().timeIntervalSince(lastRefresh) < 30 { return }
-        guard !refreshing else { return }
+        if refreshing {
+            pendingRefresh = true
+            return
+        }
         refreshing = true
         lastRefresh = Date()
         let period = self.period
@@ -115,6 +124,10 @@ final class CostStore: ObservableObject {
                 self.days = result.days
                 self.todayCost = result.todayCost
                 self.refreshing = false
+                if self.pendingRefresh {
+                    self.pendingRefresh = false
+                    self.refresh(force: true)
+                }
             }
         }
     }
