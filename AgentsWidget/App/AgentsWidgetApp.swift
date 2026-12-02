@@ -713,8 +713,7 @@ struct NavRail: View {
                 poller.poll()
                 CostStore.shared.refresh(force: true)
             } label: {
-                IconView(name: "refresh-cw", size: 15)
-                    .foregroundStyle(Color(white: 0.42))
+                IconView("refresh-cw", size: 15, tint: Color(white: 0.42))
                     .frame(width: 40, height: 40)
             }
             .buttonStyle(.plain)
@@ -738,12 +737,16 @@ struct NavRail: View {
             nav.page = page
         } label: {
             ZStack(alignment: .topTrailing) {
-                IconView(name: icon, size: 16)
-                    .foregroundStyle(nav.page == page ? Color.primary : Color(white: 0.48))
+                IconView(icon, size: 16, tint: nav.page == page ? DS.working : Color(white: 0.48))
                     .frame(width: 40, height: 40)
                     .background(
                         RoundedRectangle(cornerRadius: 9)
-                            .fill(nav.page == page ? Color.white.opacity(0.08) : .clear)
+                            .fill(nav.page == page ? DS.working.opacity(0.16) : .clear)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9)
+                            .strokeBorder(nav.page == page ? DS.working.opacity(0.45) : .clear,
+                                          lineWidth: 1)
                     )
                 if page == .cost && costAttention {
                     Circle().fill(DS.needsYou)
@@ -1468,15 +1471,15 @@ struct GlowDot: View {
     }
 }
 
-/// Menu-bar brain icon with a gentle sine pulse — stateless TimelineView,
-/// immune to view rebuilds
+/// Menu-bar working icon with a gentle sine pulse — stateless TimelineView,
+/// immune to view rebuilds. Uses the Lucide "bot" (same ISC-licensed set as
+/// the nav rail) instead of the SF Symbols brain — one consistent icon
+/// family across the whole app.
 struct PulsingBrain: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 0.08)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
-            Image(systemName: "brain")
-                .font(.system(size: 12))
-                .foregroundStyle(DS.working)
+            IconView("bot", size: 13, tint: DS.working)
                 .opacity(0.65 + 0.35 * CGFloat((sin(t * 2.2) + 1) / 2))
         }
     }
@@ -1519,10 +1522,9 @@ struct StatusBarIcon: View {
             // white — online, waiting
             Image(systemName: "circle").font(.system(size: 10)).foregroundStyle(.white.opacity(0.85))
         case .thinking:
-            // blue — working (pulsing brain + count)
+            // blue — working (pulsing bot icon + count)
             HStack(spacing: 1) {
-                Image(systemName: "brain").font(.system(size: 13))
-                    .foregroundStyle(.blue)
+                IconView("bot", size: 14, tint: .blue)
                     .offset(y: pulse ? -1.5 : 1)
                     .animation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true), value: pulse)
                     .onAppear { pulse = true }
