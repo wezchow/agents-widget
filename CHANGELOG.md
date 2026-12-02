@@ -22,6 +22,16 @@
   without a clean release). Codex: task_started with a stale rollout mtime.
   Rows sort above Working, exempt from active-only, one-shot notification
   on transition (on by default, "Stuck alerts" toggle).
+- Cost page now aggregates Codex rollouts too (per-turn token_usage_record
+  lines; cached reads excluded, cache writes billed — same convention as
+  the claude parser). Names prefixed "codex/" to stay distinct from
+  same-named hermes profiles.
+- Needs-you notifications carry context: the body now includes the agent's
+  detail line (live activity description) — "needs you · waiting for
+  approval: git push" instead of a bare "waiting on a human" (the #2 pain
+  in the competitive research: needs-input with no context).
+- The menu-bar icon's right-click menu gains a stuck section (hourglass
+  icon) between needs-you and done — same one-click jump to the terminal.
 
 ### Changed
 - Preferences consolidated into the panel (nav → gear) instead of a

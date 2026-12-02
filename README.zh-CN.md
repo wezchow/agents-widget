@@ -16,7 +16,7 @@ macOS 菜单栏应用：一眼看清本机运行的**各种** AI agent——谁�
 - **Pin 置顶**：高频 agent 永踞面板首组，且不受 active-only 过滤影响
 - **卡死检测**（v0.3）：rust 色 "may be stuck" 状态（介于"等你"与"工作中"之间）——"它到底卡没卡"是竞品调研中排名第一的未满足痛点。Hermes 三信号：turn 冻结（活跃租约 + 4 分钟无活动）/ 进程崩溃（活跃租约但持有 pid 已死）/ 非正常结束（租约 15 分钟内过期且未干净释放）；Codex：task_started 但 rollout 长时间无写入。卡死行排在工作组最前、不受 active-only 过滤、状态变迁时一次性通知（默认开，可关）
 - **左侧导航**（v0.3）：Roster / 成本 / 偏好设置三页 + 左侧 icon 导航——注意力监控、花钱、配置是频率不同的任务，各有其页而不是堆在一个视图里；未来页面（文件追踪、预算）有扩展空间
-- **成本仪表盘**（v0.3）：per-agent token 花费排名、每日趋势 sparkline、今日/7天/30天周期、可配置 $/1M token 单价——给 API 付费用户的"钱花哪儿了"答案（订阅额度类工具不覆盖此场景）。本地聚合 Hermes 会话库与 Claude Code 转录，只读、带缓存、仅页面可见时计算
+- **成本仪表盘**（v0.3）：per-agent token 花费排名（Hermes + Claude Code + Codex 三源）、每日趋势 sparkline、今日/7天/30天周期、可配置 $/1M token 单价——给 API 付费用户的"钱花哪儿了"答案（订阅额度类工具不覆盖此场景）。本地聚合 Hermes 会话库与 Claude Code 转录，只读、带缓存、仅页面可见时计算
 - **状态变迁通知**：新消息（默认开）/ 开始工作 / 完成 / 上下线（后三者默认关，Preferences 可开）
 - **通知节流聚合**：5 秒窗口内同类事件合并成一条（"3 agents started working: eva, planner, qa"）；"等你"事件永远单独即发
 - **四个数据源**（面板内可开关）：Claude Code（`~/.claude/sessions/*.json`，pid 存活 = 在线，`status=busy` = 工作中）/ Codex（rollout 文件，测试沙箱自动过滤）/ Hermes（`state.db` 只读 + TUI 进程发现）/ 自定义 HTTP（compact 契约，默认关）

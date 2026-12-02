@@ -390,14 +390,29 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         // Dynamic head: the agents that need you, one click to their terminal.
         // The most common action never opens the panel at all.
         let attention = StatusBarState.shared.agents.filter { $0.needsYou }
-        let done = StatusBarState.shared.agents.filter { !$0.needsYou && $0.unreadDM > 0 }
-        if !attention.isEmpty || !done.isEmpty {
+        let stuck = StatusBarState.shared.agents.filter { $0.mayBeStuck && !$0.needsYou }
+        let done = StatusBarState.shared.agents.filter { !$0.needsYou && !$0.mayBeStuck && $0.unreadDM > 0 }
+        if !attention.isEmpty || !stuck.isEmpty || !done.isEmpty {
             for agent in attention {
                 let item = NSMenuItem(title: "⚠︎ \(agent.name)",
                                        action: #selector(focusAgent(_:)),
                                        keyEquivalent: "")
                 item.representedObject = agent.id
                 item.target = self
+                menu.addItem(item)
+            }
+            // Stuck agents get their own quick-jump section — same one-click
+            // reach as needs-you (a rust row is often "go look at it now")
+            for agent in stuck.prefix(5) {
+                let item = NSMenuItem(title: agent.name,
+                                       action: #selector(focusAgent(_:)),
+                                       keyEquivalent: "")
+                item.representedObject = agent.id
+                item.target = self
+                if let img = NSImage(systemSymbolName: "hourglass",
+                                     accessibilityDescription: "may be stuck") {
+                    item.image = img
+                }
                 menu.addItem(item)
             }
             for agent in done.prefix(3) {
@@ -1781,9 +1796,17 @@ struct AgentsWidgetApp: App {
                 let click = e.clickAction
                 switch e.kind {
                 case .needsYou:
-                    // amber — always notify solo, regardless of thinking toggles
-                    agg.add(.init(who: e.agent.name, what: "needs you — waiting on a human",
-                                  weight: 0, click: click))
+                    // amber — always notify solo, regardless of thinking toggles.
+                    // Body carries the "why": the agent's detail line (hermes
+                    // surfaces the live activity description) answers "what
+                    // does it want from me" without opening the panel (the
+                    // #2 pain in the competitive research: needs-input with
+                    // no context).
+                    let ctx = String(e.agent.detail.prefix(60))
+                    let what = ctx.isEmpty
+                        ? "needs you — waiting on a human"
+                        : "needs you · \(ctx)"
+                    agg.add(.init(who: e.agent.name, what: what, weight: 0, click: click))
                 case .newDM(let n):
                     if d.object(forKey: "notifyDM") as? Bool ?? true {
                         agg.add(.init(who: e.agent.name,

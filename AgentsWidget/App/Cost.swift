@@ -176,6 +176,13 @@ final class CostStore: ObservableObject {
             }
         }
 
+        // 3) Codex rollouts (token_usage_record lines, one per turn)
+        for (name, fileDays) in codexBuckets(since: period.start) {
+            for (day, pair) in fileDays {
+                add(agent: name, ts: day, pair: pair)
+            }
+        }
+
         // Sort: by dollars when rates are set, else by raw token volume
         let sortedAgents = byAgent.map { key, t in
             AgentCost(id: key, name: key, inputTokens: t.input, outputTokens: t.output)
@@ -289,5 +296,106 @@ final class CostStore: ObservableObject {
             out[day] = TokenPair(input: cur.input + tin, output: cur.output + tout)
         }
         return out
+    }
+
+    // MARK: Codex rollout parsing
+
+    /// Codex rollouts append one `token_usage_record` per turn with the
+    /// turn's own usage and a timestamp — per-turn bucketing mirrors the
+    /// claude per-message approach and keeps daily buckets accurate for
+    /// sessions spanning midnight. Billing semantics: cached_input_tokens
+    /// are reads (cheaper, excluded), cache_write_input_tokens are billed
+    /// input — same honest-conservative convention as the claude parser.
+    private static func parseCodexFile(path: String, since: Date) -> [Date: TokenPair] {
+        let fm = FileManager.default
+        guard let attrs = try? fm.attributesOfItem(atPath: path),
+              let size = (attrs[.size] as? NSNumber)?.intValue, size <= 64 * 1024 * 1024,
+              let data = fm.contents(atPath: path),
+              let text = String(data: data, encoding: .utf8) else { return [:] }
+        let cal = Calendar.current
+        var out: [Date: TokenPair] = [:]
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            guard line.count < 65536 else { continue }
+            guard line.hasPrefix("{\"timestamp\""), line.contains("\"token_usage_record\"") else { continue }
+            guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let tsStr = obj["timestamp"] as? String,
+                  let ts = parseISO(tsStr), ts >= since,
+                  let payload = obj["payload"] as? [String: Any],
+                  let usage = payload["turn_token_usage"] as? [String: Any] else { continue }
+            let input = (usage["input_tokens"] as? NSNumber)?.intValue ?? 0
+            let cached = (usage["cached_input_tokens"] as? NSNumber)?.intValue ?? 0
+            let cacheWrite = (usage["cache_write_input_tokens"] as? NSNumber)?.intValue ?? 0
+            let tin = max(0, input - cached) + max(0, cacheWrite)
+            let tout = (usage["output_tokens"] as? NSNumber)?.intValue ?? 0
+            let day = cal.startOfDay(for: ts)
+            let cur = out[day] ?? TokenPair(input: 0, output: 0)
+            out[day] = TokenPair(input: cur.input + tin, output: cur.output + tout)
+        }
+        return out
+    }
+
+    /// Codex day buckets keyed by display name ("codex/<cwd tail>"). The
+    /// prefix keeps codex sessions distinct from same-named hermes profiles
+    /// in the By-agent ranking. Test sandboxes reuse the roster's filter.
+    private static var codexCache: [String: (mtime: Date, size: Int, days: [Date: TokenPair])] = [:]
+
+    private static func codexBuckets(since: Date) -> [String: [Date: TokenPair]] {
+        let fm = FileManager.default
+        let root = NSHomeDirectory() + "/.codex/sessions"
+        let cal = Calendar.current
+        var out: [String: [Date: TokenPair]] = [:]
+        // Same 3-day window cap as the roster provider; longer periods read
+        // older day-directories only when the period asks for them
+        let dayCount = min(30, max(3, daysCovered(since: since)))
+        for dayOffset in 0..<dayCount {
+            guard let d = cal.date(byAdding: .day, value: -dayOffset, to: Date()) else { continue }
+            let dayDir = root + "/" + d.formatted(.dateTime.year())
+                + "/" + d.formatted(.dateTime.month(.twoDigits))
+                + "/" + d.formatted(.dateTime.day(.twoDigits))
+            guard let files = try? fm.contentsOfDirectory(atPath: dayDir) else { continue }
+            for f in files where f.hasPrefix("rollout-") && f.hasSuffix(".jsonl") {
+                let path = dayDir + "/" + f
+                guard let attrs = try? fm.attributesOfItem(atPath: path),
+                      let mtime = attrs[.modificationDate] as? Date,
+                      let size = (attrs[.size] as? NSNumber)?.intValue else { continue }
+                if mtime < since { continue }
+                let (cwd, originator, _) = CodexProvider.rolloutMeta(path: path)
+                if CodexProvider.isTestSandbox(cwd: cwd, originator: originator) { continue }
+                if let cached = codexCache[path], cached.mtime == mtime, cached.size == size {
+                    for (day, pair) in cached.days where day >= since {
+                        var days = out[codexName(cwd)] ?? [:]
+                        days[day] = TokenPair(input: (days[day]?.input ?? 0) + pair.input,
+                                              output: (days[day]?.output ?? 0) + pair.output)
+                        out[codexName(cwd)] = days
+                    }
+                    continue
+                }
+                let parsed = parseCodexFile(path: path, since: since)
+                if codexCache.count > 512 { codexCache.removeAll() }
+                codexCache[path] = (mtime, size, parsed)
+                guard !parsed.isEmpty else { continue }
+                let name = codexName(cwd)
+                var days = out[name] ?? [:]
+                for (day, pair) in parsed {
+                    let cur = days[day] ?? TokenPair(input: 0, output: 0)
+                    days[day] = TokenPair(input: cur.input + pair.input, output: cur.output + pair.output)
+                }
+                out[name] = days
+            }
+        }
+        return out
+    }
+
+    private static func codexName(_ cwd: String?) -> String {
+        let tail = cwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "codex"
+        return "codex/\(tail)"
+    }
+
+    /// Whole days the window spans (inclusive of today)
+    private static func daysCovered(since: Date) -> Int {
+        let cal = Calendar.current
+        let days = cal.dateComponents([.day], from: cal.startOfDay(for: since),
+                                      to: cal.startOfDay(for: Date())).day ?? 0
+        return days + 1
     }
 }
