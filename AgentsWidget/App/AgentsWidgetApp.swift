@@ -590,24 +590,41 @@ struct PreferencesPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Sources").font(.system(size: 12, weight: .bold))
+                Text("Local sources need no configuration — they are discovered automatically.")
+                    .font(.system(size: 10)).foregroundStyle(.tertiary)
                 Toggle("Claude Code (local)", isOn: $srcClaudeCode).font(.system(size: 12))
                     .onChange(of: srcClaudeCode) { _, on in poller.useClaudeCode = on }
                 Toggle("Codex (local)", isOn: $srcCodex).font(.system(size: 12))
                     .onChange(of: srcCodex) { _, on in poller.useCodex = on }
                 Toggle("Hermes (local)", isOn: $srcHermes).font(.system(size: 12))
                     .onChange(of: srcHermes) { _, on in poller.useHermes = on }
-                Toggle("Custom HTTP source (compact)", isOn: $srcVirtualOffice).font(.system(size: 12))
+                Toggle("Custom HTTP source", isOn: $srcVirtualOffice).font(.system(size: 12))
                     .onChange(of: srcVirtualOffice) { _, on in poller.useVirtualOffice = on }
-                Divider()
-                Text("Endpoints").font(.system(size: 12, weight: .bold))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Data source (compact JSON)").font(.system(size: 11)).foregroundStyle(.secondary)
-                    TextField("", text: $endpointText).font(.system(size: 11, design: .monospaced))
-                        .textFieldStyle(.roundedBorder)
-                    Text("Full UI URL").font(.system(size: 11)).foregroundStyle(.secondary)
-                    TextField("", text: $officeText).font(.system(size: 11, design: .monospaced))
-                        .textFieldStyle(.roundedBorder)
-                    Button("Save") { save() }.font(.system(size: 11))
+                if srcVirtualOffice {
+                    // The HTTP contract section only exists for this opt-in
+                    // source — hidden otherwise (it is noise for everyone
+                    // running the auto-discovered local sources)
+                    Divider()
+                    Text("Custom HTTP source").font(.system(size: 12, weight: .bold))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("A service YOU run that reports agent status. The app polls your endpoint every 2 seconds and expects a tiny JSON contract (seat name, team, color, online/thinking, unread count).")
+                            .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                        if let docURL = URL(string: "https://github.com/wezchow/agents-widget/blob/main/server/compact-endpoint.patch.md") {
+                            Link("Contract & reference implementation →", destination: docURL)
+                                .font(.system(size: 10.5)).underline()
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Status endpoint (returns the compact JSON)").font(.system(size: 11)).foregroundStyle(.secondary)
+                            TextField("http://your-service/api/state?compact=1", text: $endpointText)
+                                .font(.system(size: 11, design: .monospaced))
+                                .textFieldStyle(.roundedBorder)
+                            Text("Row-click URL (the web page a row opens)").font(.system(size: 11)).foregroundStyle(.secondary)
+                            TextField("http://your-service", text: $officeText)
+                                .font(.system(size: 11, design: .monospaced))
+                                .textFieldStyle(.roundedBorder)
+                            Button("Save") { save() }.font(.system(size: 11))
+                        }
+                    }
                 }
                 Divider()
                 Text("Notifications").font(.system(size: 12, weight: .bold))
