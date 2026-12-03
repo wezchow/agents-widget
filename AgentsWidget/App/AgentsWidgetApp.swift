@@ -34,6 +34,7 @@ struct TransitionEvent {
         case cameOnline
         case wentOffline
         case stuckStart
+        case contextHigh(percent: Int)
     }
     let kind: Kind
     let agent: AgentSnapshot
@@ -622,6 +623,7 @@ struct PreferencesPage: View {
     @AppStorage("srcHermes") private var srcHermes = true
     @AppStorage("notifyDM") private var notifyDM = true
     @AppStorage("notifyStuck") private var notifyStuck = true
+    @AppStorage("notifyContext") private var notifyContext = true
     @AppStorage("notifyThinkingStart") private var notifyThinkingStart = false
     @AppStorage("notifyThinkingEnd") private var notifyThinkingEnd = false
     @AppStorage("notifyPresence") private var notifyPresence = false
@@ -699,6 +701,7 @@ struct PreferencesPage: View {
                 }
                 Toggle("New messages", isOn: $notifyDM).font(.system(size: 12))
                 Toggle("Stuck alerts", isOn: $notifyStuck).font(.system(size: 12))
+                Toggle("Context near limit", isOn: $notifyContext).font(.system(size: 12))
                 Toggle("Work started", isOn: $notifyThinkingStart).font(.system(size: 12))
                 Toggle("Work finished", isOn: $notifyThinkingEnd).font(.system(size: 12))
                 Toggle("Presence changes", isOn: $notifyPresence).font(.system(size: 12))
@@ -1471,6 +1474,17 @@ final class SeatPoller: ObservableObject {
                 guard let p = prevById[s.id] else { continue }
                 if s.needsYou && !p.needsYou { events.append(TransitionEvent(kind: .needsYou, agent: s)) }
                 if s.mayBeStuck && !p.mayBeStuck { events.append(TransitionEvent(kind: .stuckStart, agent: s)) }
+                // Context crossing 90% of the window: compaction is imminent —
+                // the user should know BEFORE the agent's memory gets squashed.
+                // Edge-triggered (crossing, not level) so it fires once.
+                if s.contextWindowTokens > 0 {
+                    let ratio = Double(s.contextTokens) / Double(s.contextWindowTokens)
+                    let prevRatio = p.contextWindowTokens > 0
+                        ? Double(p.contextTokens) / Double(p.contextWindowTokens) : 0
+                    if ratio >= 0.9 && prevRatio < 0.9 {
+                        events.append(TransitionEvent(kind: .contextHigh(percent: Int(ratio * 100)), agent: s))
+                    }
+                }
                 if s.unreadDM > p.unreadDM { events.append(TransitionEvent(kind: .newDM(count: s.unreadDM - p.unreadDM), agent: s)) }
                 if s.thinking && !p.thinking { events.append(TransitionEvent(kind: .thinkingStart, agent: s)) }
                 if !s.thinking && p.thinking { events.append(TransitionEvent(kind: .thinkingEnd, agent: s)) }
@@ -1555,6 +1569,7 @@ struct AgentRow: View {
                         .lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 4)
+                contextMeter
                 statusBadge
             }
             .padding(.horizontal, 10)
@@ -1634,6 +1649,31 @@ struct AgentRow: View {
         if agent.thinking { return DS.working }
         if agent.online { return DS.idle.opacity(0.4) }
         return DS.offline.opacity(0.3)
+    }
+
+    /// Context water level: thin bar + percentage, amber from 70%, red from
+    /// 90% (Claude Code convention). Hidden when the window is unknown.
+    @ViewBuilder private var contextMeter: some View {
+        if agent.contextWindowTokens > 0, agent.contextTokens > 0 {
+            let ratio = Double(agent.contextTokens) / Double(agent.contextWindowTokens)
+            if ratio >= 0.5 {   // below 50% it is noise
+                let levelColor: Color = ratio >= 0.9 ? .red : (ratio >= 0.7 ? DS.needsYou : Color(white: 0.42))
+                VStack(spacing: 1.5) {
+                    Text("\(Int(ratio * 100))%")
+                        .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(levelColor)
+                        .help("context \(agent.contextTokens) / \(agent.contextWindowTokens) tokens")
+                    Capsule()
+                        .fill(Color.white.opacity(0.06))
+                        .frame(width: 34, height: 3)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(levelColor)
+                                .frame(width: max(2, 34 * min(ratio, 1.0)), height: 3)
+                        }
+                }
+                .padding(.trailing, 4)
+            }
+        }
     }
 
     /// Right-side status: Raycast-style glowing dot + micro label
@@ -2086,6 +2126,15 @@ struct AgentsWidgetApp: App {
                     if d.object(forKey: "notifyStuck") as? Bool ?? true {
                         agg.add(.init(who: e.agent.name,
                                       what: "may be stuck — no output for 5 minutes",
+                                      weight: 1, click: click))
+                    }
+                case .contextHigh(let percent):
+                    // Default ON: compaction squashes the agent's memory —
+                    // knowing beforehand is the only way to checkpoint
+                    // (export notes, split the session)
+                    if d.object(forKey: "notifyContext") as? Bool ?? true {
+                        agg.add(.init(who: e.agent.name,
+                                      what: "context at \(percent)% — compaction imminent",
                                       weight: 1, click: click))
                     }
                 }

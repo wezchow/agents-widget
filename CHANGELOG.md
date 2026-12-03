@@ -32,6 +32,15 @@
   in the competitive research: needs-input with no context).
 - The menu-bar icon's right-click menu gains a stuck section (hourglass
   icon) between needs-you and done — same one-click jump to the terminal.
+- Context water level per hermes row: a micro bar + percentage next to
+  the status badge, fed by the live session's last api prompt size
+  (model_config._usage_anchor.prompt_tokens) against the model's window
+  (glm-5.3/5.4 = 1M, claude = 200K, gpt-5 = 400K, deepseek/qwen = 128K).
+  Hidden below 50% (noise), amber from 70%, red from 90% — compaction is
+  visible BEFORE it lands. Crossing 90% fires a one-shot notification
+  ("context at 92% — compaction imminent", "Context near limit" toggle,
+  on by default) so the user can checkpoint (export notes, split the
+  session) before the agent's memory gets squashed.
 - Roster row transitions: rows slide in from the leading edge (with a soft
   fade) when an agent appears, and slide back out when it disappears —
   data-driven (poller snapshots), group collapses/expansions, and the

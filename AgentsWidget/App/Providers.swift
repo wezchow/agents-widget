@@ -47,6 +47,10 @@ struct AgentSnapshot: Identifiable, Equatable {
     let sessionId: String?
     /// Working directory for reveal-in-Finder (nil when unknown)
     let workingDir: String?
+    /// Context water level: tokens of the live session's last api prompt and
+    /// the model's window size. window == 0 → level unknown, UI hides it.
+    var contextTokens: Int = 0
+    var contextWindowTokens: Int = 0
 
     func toSeat() -> SeatSnapshot {
         SeatSnapshot(name: name, team: team, color: color,
@@ -477,6 +481,20 @@ final class HermesProvider: Provider {
         return result
     }
 
+    /// Approximate context window per model family (tokens). Used only for
+    /// the water-level percentage; unknown models get 0 (level hidden).
+    /// Kept in one place so new providers only touch here.
+    static func contextWindow(for model: String) -> Int {
+        let m = model.lowercased()
+        if m.contains("glm-5.3") || m.contains("glm-5.4") { return 1_000_000 }
+        if m.contains("claude-sonnet") || m.contains("claude-opus")
+            || m.contains("claude-haiku") { return 200_000 }
+        if m.contains("gpt-5") { return 400_000 }
+        if m.contains("deepseek") { return 128_000 }
+        if m.contains("qwen") { return 128_000 }
+        return 0
+    }
+
     func snapshot() -> (agents: [AgentSnapshot], error: String?) {
         let fm = FileManager.default
         guard let dirs = try? fm.contentsOfDirectory(atPath: profilesRoot) else {
@@ -565,8 +583,10 @@ final class HermesProvider: Provider {
             // answer to "what is this agent doing")
             var lastDesc = ""
             var lastCwd = ""
+            var lastModel = ""
+            var lastModelConfig = ""
             if sqlite3_prepare_v2(dbp, """
-                SELECT title, last_activity_at, last_activity_description, cwd, id
+                SELECT title, last_activity_at, last_activity_description, cwd, id, model, model_config
                 FROM sessions
                 WHERE ended_at IS NULL AND archived = 0 AND hidden = 0 AND last_activity_at IS NOT NULL
                 ORDER BY last_activity_at DESC LIMIT 1
@@ -576,8 +596,24 @@ final class HermesProvider: Provider {
                 if let x = sqlite3_column_text(stmt, 3) { lastDesc = String(cString: x) }
                 if let x = sqlite3_column_text(stmt, 4) { lastCwd = String(cString: x) }
                 if let x = sqlite3_column_text(stmt, 5) { lastSessionId = String(cString: x) }
+                if let x = sqlite3_column_text(stmt, 6) { lastModel = String(cString: x) }
+                if let x = sqlite3_column_text(stmt, 7) { lastModelConfig = String(cString: x) }
             }
             sqlite3_finalize(stmt)
+
+            // Context water level: `_usage_anchor.prompt_tokens` inside
+            // model_config holds the LAST api call's prompt size — the live
+            // context window usage (verified: 408,091 tokens on a real
+            // session). Warn thresholds mirror Claude Code's convention:
+            // amber at 70%, red at 90%. Compaction is visible BEFORE it lands.
+            var contextTokens = 0
+            var contextWindow = HermesProvider.contextWindow(for: lastModel)
+            if !lastModelConfig.isEmpty,
+               let cfg = try? JSONSerialization.jsonObject(with: Data(lastModelConfig.utf8)) as? [String: Any],
+               let anchor = cfg["_usage_anchor"] as? [String: Any],
+               let prompt = (anchor["prompt_tokens"] as? NSNumber)?.intValue {
+                contextTokens = prompt
+            }
 
             let online = leaseCount > 0 || (lastActivity > 0 && now - lastActivity < 1800)
             // TUI semantics fix (v0.3): a terminal window left open for days
@@ -675,7 +711,9 @@ final class HermesProvider: Provider {
                 detail: detail,
                 actionURL: nil, actionCommand: cmd, focusTTY: tuiTTY,
                 sessionId: lastSessionId.isEmpty ? nil : lastSessionId,
-                workingDir: lastCwd.isEmpty ? nil : lastCwd))
+                workingDir: lastCwd.isEmpty ? nil : lastCwd,
+                contextTokens: contextTokens,
+                contextWindowTokens: contextWindow))
         }
         return (agents: out, error: nil)
     }
