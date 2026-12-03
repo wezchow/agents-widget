@@ -151,6 +151,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// guard passes (verified via crash log, 2026-11-28).
     private var center: UNUserNotificationCenter?
     private var authorized = false
+    /// Observable auth state for the Preferences page banner
+    @Published var authorizationStatus: UNAuthorizationStatus = .notDetermined
 
     func bootstrap() {
         guard SettingsStore.isBundled else {
@@ -161,9 +163,53 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center = c
         c.delegate = self
         // Show notifications even while the menu bar app is frontmost
-        c.requestAuthorization(options: [.alert, .sound]) { [weak self] granted, error in
-            self?.authorized = granted
-            if let error { print("[notify] auth error: \(error.localizedDescription)") }
+        //
+        // Ad-hoc signed apps hit UNErrorDomain error 1 ("notification not
+        // available") on a plain .alert request — the system declines to
+        // even show the prompt for a re-installed unsigned bundle. The
+        // working path: ask for PROVISIONAL first (silently granted,
+        // delivers banners quietly), then upgrade to full .alert. If the
+        // provisional request also fails, notifications are genuinely
+        // unavailable and the Preferences banner shows it.
+        let requestFull: (UNNotificationSettings) -> Void = { [weak self] settings in
+            guard settings.authorizationStatus != .authorized else {
+                self?.authorized = true
+                return
+            }
+            c.requestAuthorization(options: [.alert, .sound]) { granted, error in
+                print("[notify] full auth granted=\(granted) error=\(error?.localizedDescription ?? "none")")
+                self?.authorized = granted
+                if let error { print("[notify] auth error: \(error.localizedDescription)") }
+            }
+        }
+        c.getNotificationSettings { settings in
+            print("[notify] current status: \(settings.authorizationStatus.rawValue)")
+            switch settings.authorizationStatus {
+            case .notDetermined:
+                c.requestAuthorization(options: [.alert, .sound, .provisional]) { [weak self] granted, error in
+                    print("[notify] auth (alert+provisional) granted=\(granted) error=\(error?.localizedDescription ?? "none")")
+                    self?.authorized = granted
+                    if let error { print("[notify] auth error: \(error.localizedDescription)") }
+                    // Re-read: provisional may have been granted even when
+                    // the alert part failed
+                    c.getNotificationSettings { s2 in
+                        DispatchQueue.main.async {
+                            self?.authorizationStatus = s2.authorizationStatus
+                        }
+                        requestFull(s2)
+                    }
+                }
+            case .denied:
+                print("[notify] DENIED — enable in System Settings › Notifications › Agents Widget")
+                DispatchQueue.main.async {
+                    self.authorizationStatus = .denied
+                }
+            default:
+                DispatchQueue.main.async {
+                    self.authorized = true
+                    self.authorizationStatus = settings.authorizationStatus
+                }
+            }
         }
     }
 
@@ -628,6 +674,29 @@ struct PreferencesPage: View {
                 }
                 Divider()
                 Text("Notifications").font(.system(size: 12, weight: .bold))
+                // Permission failure is VISIBLE, not silent: if macOS denied
+                // (or never granted) notification access, every toggle here is
+                // a no-op — say so and offer the way out instead of letting
+                // the user flip toggles that do nothing.
+                if Notifier.shared.authorizationStatus == .denied {
+                    HStack(spacing: 8) {
+                        Image(systemName: "bell.slash.fill").foregroundStyle(.orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Notifications are disabled for this app")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("System Settings › Notifications › Agents Widget")
+                                .font(.system(size: 10)).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Open Settings") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }.controlSize(.small)
+                    }
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.orange.opacity(0.08)))
+                }
                 Toggle("New messages", isOn: $notifyDM).font(.system(size: 12))
                 Toggle("Stuck alerts", isOn: $notifyStuck).font(.system(size: 12))
                 Toggle("Work started", isOn: $notifyThinkingStart).font(.system(size: 12))
@@ -636,9 +705,7 @@ struct PreferencesPage: View {
                 HStack {
                     Spacer()
                     Button("Send test notification") {
-                        Notifier.shared.post(title: "Test notification",
-                            body: "If you can read this and click it, notifications work",
-                            click: Notifier.ClickAction(url: SettingsStore.officeURL.absoluteString, command: nil))
+                        sendTestNotification()
                     }.font(.system(size: 11))
                 }
                 Divider()
@@ -674,6 +741,37 @@ struct PreferencesPage: View {
             .padding(16)
         }
         .frame(width: 460, height: 560)
+    }
+
+    /// The test button is a DIAGNOSTIC, not a fire-and-forget: it re-checks
+    /// the real authorization state and tells the user what happened (sent /
+    /// denied with a settings shortcut / unavailable build). A silent no-op
+    /// button reads as broken (user report: "notifications not working").
+    private func sendTestNotification() {
+        guard SettingsStore.isBundled else {
+            saveNote = "Notifications require the .app build"
+            return
+        }
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            DispatchQueue.main.async {
+                switch settings.authorizationStatus {
+                case .denied:
+                    saveNote = "Blocked by macOS — see the banner above"
+                case .notDetermined:
+                    // First run before any prompt was answered
+                    saveNote = "Waiting for permission — check the system prompt"
+                    Notifier.shared.post(title: "Test notification",
+                        body: "If you can read this, notifications work",
+                        click: nil)
+                default:
+                    saveNote = "Sent — did a banner appear?"
+                    Notifier.shared.post(title: "Test notification",
+                        body: "If you can read this, notifications work",
+                        click: nil)
+                }
+            }
+        }
     }
 
     private func save() {
