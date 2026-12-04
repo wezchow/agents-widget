@@ -261,13 +261,19 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 func runInTerminal(_ cmd: String) {
     let escaped = cmd.replacingOccurrences(of: "\"", with: "\\\"")
     let apple = "tell application \"Terminal\" to do script \"\(escaped)\""
-    NSAppleScript(source: apple)?.executeAndReturnError(nil)
+    var err: NSDictionary?
+    NSAppleScript(source: apple)?.executeAndReturnError(&err)
+    if let err { print("[terminal] run-in-terminal failed: \(err)") }
 }
 
 /// Focus the ALREADY-OPEN terminal tab hosting the given tty (Codex Micro's
 /// "double-tap brings the window front" behavior). Tries iTerm2 first, then
 /// Terminal.app; returns false when neither has it (caller falls back to
 /// opening a new session).
+/// Errors are PRINTED, not swallowed: re-deploying the ad-hoc bundle makes
+/// macOS treat the app as new and silently revokes Automation (TCC)
+/// permission — nil-error calls used to turn that into an invisible failure
+/// ("click stopped working" with no clue why).
 func focusTerminalTab(tty: String) -> Bool {
     let dev = "/dev/" + tty
     let iTerm = """
@@ -288,8 +294,10 @@ func focusTerminalTab(tty: String) -> Bool {
         return false
     end tell
     """
-    if let ok = NSAppleScript(source: iTerm)?.executeAndReturnError(nil),
+    var err: NSDictionary?
+    if let ok = NSAppleScript(source: iTerm)?.executeAndReturnError(&err),
        ok.booleanValue { return true }
+    if let err { print("[terminal] iTerm focus failed: \(err)") }
     let term = """
     tell application "Terminal"
         repeat with w in windows
@@ -305,8 +313,10 @@ func focusTerminalTab(tty: String) -> Bool {
         return false
     end tell
     """
-    if let ok = NSAppleScript(source: term)?.executeAndReturnError(nil),
+    var err2: NSDictionary?
+    if let ok = NSAppleScript(source: term)?.executeAndReturnError(&err2),
        ok.booleanValue { return true }
+    if let err2 { print("[terminal] Terminal focus failed: \(err2)") }
     return false
 }
 
@@ -1524,16 +1534,24 @@ extension AgentSnapshot {
 // MARK: - Views
 
 /// Perform the row's click action: URL → browser; a live TUI → focus its
-/// existing terminal tab; otherwise command → new Terminal window
+/// existing terminal tab; otherwise command → new Terminal window.
+/// Every path falling through leaves a breadcrumb in the log — a click
+/// that does nothing should never be silent (the TCC revocation bug
+/// looked like "the click broke" for hours).
 func performAgentAction(_ agent: AgentSnapshot) {
     if let url = agent.actionURL {
         NSWorkspace.shared.open(url)
         return
     }
-    if let tty = agent.focusTTY, focusTerminalTab(tty: tty) { return }
+    if let tty = agent.focusTTY {
+        if focusTerminalTab(tty: tty) { return }
+        print("[action] focus failed for \(agent.name) tty=\(tty) — falling back to resume")
+    }
     if let cmd = agent.actionCommand {
         runInTerminal(cmd)
+        return
     }
+    print("[action] \(agent.name): no action available (no tty, no url, no command)")
 }
 
 struct AgentRow: View {
