@@ -66,6 +66,17 @@ cat > "$APP/Contents/Info.plist" <<EOF
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>Agents Widget panel control</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>agentswidget</string>
+            </array>
+        </dict>
+    </array>
 </dict>
 </plist>
 EOF

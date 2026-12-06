@@ -362,6 +362,36 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             self?.popover.close()
         }
+
+        // External control channel: E2E harnesses and screenshot tooling can
+        // open the panel / switch pages without synthetic clicks on the
+        // status item (AX and CGEvent clicks are unreliable on macOS 26 —
+        // this is how the README screenshots get taken reproducibly).
+        // 'GURL' = kInternetEventClass/kAEOpenURL (Carbon constants are not
+        // visible to SPM; the OSType literals are stable ABI).
+        NSAppleEventManager.shared().setEventHandler(self,
+            andSelector: #selector(handleOpenURL(_:withReplyEvent:)),
+            forEventClass: AEEventClass(0x4755524C),   // 'GURL'
+            andEventID: AEEventID(0x4755524C))
+    }
+
+    /// AppleScript: `open location "agentswidget://open/cost"` — opens the
+    /// panel (optionally on a page: roster / cost / prefs)
+    @objc func handleOpenURL(_ event: NSAppleEventDescriptor, withReplyEvent: NSAppleEventDescriptor) {
+        guard let url = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue else { return }
+        // agentswidget://open/cost → host "open", path "/cost"
+        let u = URL(string: url)
+        let page = u?.path.isEmpty == false ? String((u?.path)!.dropFirst())
+                  : (u?.host ?? "")
+        switch page {
+        case "cost": NavState.shared.page = .cost
+        case "prefs": NavState.shared.page = .prefs
+        default: NavState.shared.page = .roster
+        }
+        if popover.isShown { return }
+        guard let button = statusItem.button else { return }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
     }
 
     /// Toggle from the status button click; route right-clicks to the menu
