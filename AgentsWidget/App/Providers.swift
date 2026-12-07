@@ -607,7 +607,7 @@ final class HermesProvider: Provider {
             // session). Warn thresholds mirror Claude Code's convention:
             // amber at 70%, red at 90%. Compaction is visible BEFORE it lands.
             var contextTokens = 0
-            var contextWindow = HermesProvider.contextWindow(for: lastModel)
+            let contextWindow = HermesProvider.contextWindow(for: lastModel)
             if !lastModelConfig.isEmpty,
                let cfg = try? JSONSerialization.jsonObject(with: Data(lastModelConfig.utf8)) as? [String: Any],
                let anchor = cfg["_usage_anchor"] as? [String: Any],
