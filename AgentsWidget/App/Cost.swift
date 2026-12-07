@@ -106,6 +106,32 @@ final class CostStore: ObservableObject {
         }
     }
 
+    /// Demo data mode: a URL-scheme trigger (agentswidget://demo/cost) loads a
+    /// built-in generic dataset — used for screenshots and demos so no real
+    /// agent names, project names or spend numbers ever appear in assets.
+    func loadDemoData() {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        func day(_ i: Int) -> Date { cal.date(byAdding: .day, value: -i, to: today)! }
+        // Generic demo rates so the page shows dollars
+        CostRates.input = 3.0
+        CostRates.output = 15.0
+        agents = [
+            AgentCost(id: "refactorer", name: "refactorer", inputTokens: 4_820_000, outputTokens: 380_000),
+            AgentCost(id: "test-runner", name: "test-runner", inputTokens: 2_400_000, outputTokens: 610_000),
+            AgentCost(id: "code-reviewer", name: "code-reviewer", inputTokens: 1_150_000, outputTokens: 290_000),
+            AgentCost(id: "docs-writer", name: "docs-writer", inputTokens: 820_000, outputTokens: 140_000),
+            AgentCost(id: "web-scout", name: "web-scout", inputTokens: 340_000, outputTokens: 62_000),
+        ]
+        days = (0..<7).reversed().map { i in
+            let base = [3.1, 4.8, 2.2, 5.6, 7.4, 6.2, 8.9][6 - i]
+            return DayCost(day: day(i), inputTokens: Int(base * 900_000), outputTokens: Int(base * 120_000))
+        }
+        todayCost = 8.9 * 900_000 / 1e6 * 3.0 + 8.9 * 120_000 / 1e6 * 15.0
+        isLoading = false
+        refreshing = false
+    }
+
     /// A refresh requested while one is running is COALESCED, not dropped:
     /// the in-flight pass was started with the old period — a period change
     /// arriving mid-flight must re-aggregate afterwards or the page shows

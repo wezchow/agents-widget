@@ -383,6 +383,12 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         let u = URL(string: url)
         let page = u?.path.isEmpty == false ? String((u?.path)!.dropFirst())
                   : (u?.host ?? "")
+        // agentswidget://demo/cost — built-in generic data for screenshots
+        // (never real agent names or spend numbers in repo assets)
+        if u?.host == "demo" {
+            if page == "cost" { CostStore.shared.loadDemoData() }
+            NavState.shared.page = .cost
+        }
         switch page {
         case "cost": NavState.shared.page = .cost
         case "prefs": NavState.shared.page = .prefs
@@ -1068,8 +1074,8 @@ struct CostPage: View {
             }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 if CostRates.configured {
-                    Text("$").font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Color(white: 0.66))
+                    // money() already formats with a leading $ — do not add a
+                    // second one here (was rendering "$ $128")
                     Text(Self.money(store.totalCost))
                         .font(.system(size: 30, weight: .bold, design: .rounded))
                         .monospacedDigit()
